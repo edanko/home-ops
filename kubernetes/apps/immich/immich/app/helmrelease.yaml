@@ -108,17 +108,19 @@ spec:
               <<: *env
               # The job worker does not listen on HTTP; it is fed by Valkey.
               IMMICH_WORKERS_INCLUDE: microservices
-              IMMICH_MICROSERVICES_METRICS_PORT: 8082
             probes:
+              # A worker opens no port, so there is nothing to connect to.
+              # This is the image's own HEALTHCHECK: it reaches the API and
+              # skips itself for the worker, exiting 0 either way.
               liveness: &msprobes
                 enabled: true
                 custom: true
                 spec:
-                  tcpSocket:
-                    port: 8082
+                  exec:
+                    command: ["immich-healthcheck"]
                   initialDelaySeconds: 30
                   periodSeconds: 10
-                  timeoutSeconds: 1
+                  timeoutSeconds: 5
                   failureThreshold: 10
               readiness: *msprobes
               startup: *msprobes
