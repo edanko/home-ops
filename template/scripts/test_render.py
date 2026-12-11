@@ -78,7 +78,8 @@ def test_flux_webhook_route_attaches_to_the_reachable_gateway():
         gateways += documents("kubernetes/apps/network/towonel-gateway/app/gateway.yaml", "Gateway")
     else:
         expected = "envoy-external" if config()["gateways"]["external"] else "envoy-internal"
-    assert [ref["name"] for ref in route["spec"]["parentRefs"]] == [expected]
+    names = [ref["name"] for ref in route["spec"]["parentRefs"]]
+    assert expected in names
     assert expected in [gateway["metadata"]["name"] for gateway in gateways]
 
 

@@ -27,6 +27,12 @@ spec:
         # envoy-towonel (envoy-external has no public path without cloudflared).
         - name: envoy-towonel
           namespace: network
+          sectionName: https
+        # Also on the LAN-facing gateway: AdGuard resolves *.oort.eu.org to
+        # its address, so LAN clients keep a direct path.
+        - name: envoy-external
+          namespace: network
+          sectionName: https
         #% else %#
         - name: envoy-#{ 'external' if gateways.external else 'internal' }#
           namespace: network
