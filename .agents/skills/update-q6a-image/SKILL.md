@@ -44,7 +44,7 @@ python3 -m http.server 8080 --bind 0.0.0.0        # in dist/
 ```
 
 ```sh
-talosctl debug docker.io/library/alpine:3.21 --nodes 192.168.1.206 \
+talosctl debug docker.io/library/alpine:3.21 --nodes 192.168.1.101 \
   --namespace system --args=/bin/sh --args=-c \
   --args="busybox wget -q -O - http://<workstation>:8080/<image>.raw \
          | dd of=/dev/nvme0n1 bs=4M conv=fsync; sync; \
@@ -70,7 +70,7 @@ Power off, remove any SD card, power on. The board boots the new image in
 **maintenance mode** — it has no config until you apply one:
 
 ```sh
-talosctl apply-config --insecure --nodes 192.168.1.206 --file talos/rendered/dragon-q6a.yaml
+talosctl apply-config --insecure --nodes 192.168.1.101 --file talos/rendered/dragon-q6a.yaml
 ```
 
 It rejoins with the same hostname. Note that a full image write replaces
@@ -80,7 +80,7 @@ restore from snapshot if you have one.
 ## 4. Verify
 
 ```sh
-talosctl get extensions --nodes 192.168.1.206     # qcs6490-npu-dsp present if built in
+talosctl get extensions --nodes 192.168.1.101     # qcs6490-npu-dsp present if built in
 kubectl get nodes
 kubectl -n kube-system logs ds/cilium --tail=50 | grep -i btf   # must be empty
 ```

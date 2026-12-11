@@ -7,7 +7,7 @@ Day-2 guide for this cluster. For how it was built, see
 
 |                    |                                                                                 |
 | ------------------ | ------------------------------------------------------------------------------- |
-| Nodes              | `dragon-q6a` `192.168.1.206` control-plane, `orangepi-5` `192.168.1.208` worker |
+| Nodes              | `dragon-q6a` `192.168.1.101` control-plane, `orangepi-5` `192.168.1.102` worker |
 | Talos / Kubernetes | v1.15.0-rc.0 / v1.37.1                                                          |
 | Kernel             | `7.3.8-talos` (Q6A: custom build with `qcs6490-npu-dsp`)                        |
 | CNI                | Cilium 1.20.5, kube-proxy replacement, L2 announcements                         |
@@ -18,8 +18,8 @@ Day-2 guide for this cluster. For how it was built, see
 | Git trigger        | GitHub push webhook → `flux-webhook.oort.eu.org` (no polling wait)              |
 | Public path        | Towonel tunnel via the `edge-spb` VPS                                           |
 
-Addresses: API VIP `.210`, `envoy-internal` `.211`, `envoy-external` `.212`,
-`k8s-gateway` `.213`. Cilium announces the VIPs with L2; the OpenWrt router
+Addresses: API VIP `.110`, `envoy-internal` `.111`, `envoy-external` `.112`,
+`k8s-gateway` `.113`. Cilium announces the VIPs with L2; the OpenWrt router
 runs no BGP daemon, so do not switch `cilium.announce` to `bgp` without one.
 
 > ICMP to a Cilium L2 VIP is not answered by design ("no ping"). Test with TCP
@@ -137,16 +137,16 @@ If a node boots from SD (no `u-data`), provisioning there fails with
    Towonel's passthrough.
 2. **LAN** — AdGuard Home at `192.168.1.170` (web UI `:3000`), admin
    credentials are in your password manager.
-    - conditional forward `[/oort.eu.org/]192.168.1.213` → cluster names resolve
+    - conditional forward `[/oort.eu.org/]192.168.1.113` → cluster names resolve
       to the LAN gateway via `k8s-gateway`;
     - rewrites `tunnel.oort.eu.org` and `external.oort.eu.org` → `31.77.169.193`
       (the VPS). Without them the forward swallows the hub names and they
       NXDOMAIN on the LAN.
-    - a rewrite `*.oort.eu.org → 192.168.1.212` wins over the forward, so LAN
+    - a rewrite `*.oort.eu.org → 192.168.1.112` wins over the forward, so LAN
       clients always get the LAN gateway. Without it `k8s_gateway` answers a
       route with **every** parent's status address, and `envoy-towonel`'s is a
       ClusterIP (`10.43.x.x`) — unroutable from the LAN. Trade-off: a future
-      LAN-only hostname that should point at `envoy-internal` (`.211`) needs its
+      LAN-only hostname that should point at `envoy-internal` (`.111`) needs its
       own rewrite.
     - rewrites `tunnel.oort.eu.org` / `external.oort.eu.org → 31.77.169.193`.
 3. **Nodes** — public resolvers (`1.1.1.1`, `1.0.0.1`), configured as
@@ -608,7 +608,7 @@ and reboots into maintenance mode; the image, kernel and `/var/mnt/data` (user
 volumes) survive. Then re-apply the node's config:
 
 ```sh
-talosctl apply-config --insecure --nodes 192.168.1.208 --file talos/rendered/orangepi-5.yaml
+talosctl apply-config --insecure --nodes 192.168.1.102 --file talos/rendered/orangepi-5.yaml
 ```
 
 To wipe application data as well, add `u-data`:
@@ -623,9 +623,9 @@ mise run //talos:reset      # graceful=false: every node to maintenance mode
 Then rebuild:
 
 ```sh
-talosctl apply-config --insecure --nodes 192.168.1.206 --file talos/rendered/dragon-q6a.yaml
-talosctl bootstrap --nodes 192.168.1.206
-talosctl kubeconfig ./kubeconfig --force --nodes 192.168.1.206
+talosctl apply-config --insecure --nodes 192.168.1.101 --file talos/rendered/dragon-q6a.yaml
+talosctl bootstrap --nodes 192.168.1.101
+talosctl kubeconfig ./kubeconfig --force --nodes 192.168.1.101
 mise run //bootstrap:apps   # Cilium, CoreDNS, cert-manager, Flux
 ```
 
@@ -683,18 +683,19 @@ would let a reader authenticate.
 
 ## Troubleshooting
 
-| Symptom                                         | Likely cause                     | Check / fix                                                                                                                       |
-| ----------------------------------------------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Pods stuck `ContainerCreating`, node Ready-less | Cilium datapath not loaded       | `kubectl -n kube-system logs ds/cilium --tail=200 \| grep -i btf`; check `/sys/kernel/btf` for module entries (Q6A: `efi_pstore`) |
-| Node `NotReady` after boot, no network          | bonding missing from kernel      | `talosctl get links`; kernel must have `CONFIG_BONDING=y`                                                                         |
-| `ExternalSecret` not synced                     | store/token/key name wrong       | `kubectl get clustersecretstore bitwarden -o yaml`; `kubectl describe externalsecret <n>`                                         |
-| TLS error through the tunnel                    | edge/route/policy problem        | `curl` the VPS IP with `--resolve`; check agent log for `hostname_not_owned`; `ClientTrafficPolicy` must be attached              |
-| `404` through the tunnel but `200` on LAN       | route missing on `envoy-towonel` | add the parentRef                                                                                                                 |
-| Agent can't bootstrap (`dns error`)             | node resolver is AdGuard         | node DNS must be public resolvers                                                                                                 |
-| `https://tunnel.…` NXDOMAIN on LAN              | rewrite missing in AdGuard       | add rewrite to the VPS IP                                                                                                         |
-| Cert not issuing                                | Cloudflare token scope / DNS-01  | `kubectl -n network describe certificate oort-eu.org-production`                                                                  |
-| `u-data` not provisioned                        | EPHEMERAL took the disk          | `74-ephemeral-volume.yaml.j2` cap; wipe STATE/EPHEMERAL and re-apply                                                              |
-| Flux: `kustomizations … not found`              | cross-namespace `dependsOn`      | add `namespace:`                                                                                                                  |
+| Symptom                                                                   | Likely cause                                                                         | Check / fix                                                                                                                        |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Pods stuck `ContainerCreating`, node Ready-less                           | Cilium datapath not loaded                                                           | `kubectl -n kube-system logs ds/cilium --tail=200 \| grep -i btf`; check `/sys/kernel/btf` for module entries (Q6A: `efi_pstore`)  |
+| Node `NotReady` after boot, no network                                    | bonding missing from kernel                                                          | `talosctl get links`; kernel must have `CONFIG_BONDING=y`                                                                          |
+| After changing `kubernetes.api.addr`: every controller `401 Unauthorized` | the API VIP is the service-account issuer, so all projected SA tokens became invalid | restart kubelet on each node (`talosctl service kubelet restart`), which re-requests tokens; Cilium's stale routing clears with it |
+| `ExternalSecret` not synced                                               | store/token/key name wrong                                                           | `kubectl get clustersecretstore bitwarden -o yaml`; `kubectl describe externalsecret <n>`                                          |
+| TLS error through the tunnel                                              | edge/route/policy problem                                                            | `curl` the VPS IP with `--resolve`; check agent log for `hostname_not_owned`; `ClientTrafficPolicy` must be attached               |
+| `404` through the tunnel but `200` on LAN                                 | route missing on `envoy-towonel`                                                     | add the parentRef                                                                                                                  |
+| Agent can't bootstrap (`dns error`)                                       | node resolver is AdGuard                                                             | node DNS must be public resolvers                                                                                                  |
+| `https://tunnel.…` NXDOMAIN on LAN                                        | rewrite missing in AdGuard                                                           | add rewrite to the VPS IP                                                                                                          |
+| Cert not issuing                                                          | Cloudflare token scope / DNS-01                                                      | `kubectl -n network describe certificate oort-eu.org-production`                                                                   |
+| `u-data` not provisioned                                                  | EPHEMERAL took the disk                                                              | `74-ephemeral-volume.yaml.j2` cap; wipe STATE/EPHEMERAL and re-apply                                                               |
+| Flux: `kustomizations … not found`                                        | cross-namespace `dependsOn`                                                          | add `namespace:`                                                                                                                   |
 
 Useful one-liners:
 
@@ -706,10 +707,10 @@ kubectl -n network logs -l app.kubernetes.io/name=towonel-agent --tail=20
 ssh edge-spb 'sudo journalctl -u towonel-hub -n 50 -o cat'
 
 # which disk did the node boot?
-talosctl get systemdisk --nodes 192.168.1.208
+talosctl get systemdisk --nodes 192.168.1.102
 
 # is the module BTF trap back?
-talosctl get extensions --nodes 192.168.1.206
+talosctl get extensions --nodes 192.168.1.101
 ```
 
 ## Known limitations

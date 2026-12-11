@@ -46,11 +46,11 @@ Git.
 | ---------------------------- | -------------------- | ---------------------------------- |
 | `network.node_cidr`          | `192.168.1.0/24`     | LAN                                |
 | `network.dns_servers`        | `1.1.1.1`, `1.0.0.1` | **not** AdGuard, see §7            |
-| `kubernetes.api.addr`        | `192.168.1.210`      | API VIP                            |
-| `gateways.internal`          | `192.168.1.211`      | LAN ingress                        |
-| `gateways.external`          | `192.168.1.212`      | LAN VIP for public routes          |
+| `kubernetes.api.addr`        | `192.168.1.110`      | API VIP                            |
+| `gateways.internal`          | `192.168.1.111`      | LAN ingress                        |
+| `gateways.external`          | `192.168.1.112`      | LAN VIP for public routes          |
 | `cilium.announce`            | `l2`                 | the router runs no BGP daemon      |
-| `addons.k8s-gateway.gateway` | `192.168.1.213`      | answers `*.oort.eu.org` on the LAN |
+| `addons.k8s-gateway.gateway` | `192.168.1.113`      | answers `*.oort.eu.org` on the LAN |
 | `addons.cloudflare.token`    | `""`                 | the token lives in Bitwarden (§4)  |
 | `addons.cloudflare.tunnel`   | `false`              | Towonel replaces cloudflared       |
 | `addons.towonel.hub_host`    | `tunnel.oort.eu.org` | hub on the VPS                     |
@@ -60,8 +60,8 @@ Node facts used in this build:
 
 | Node         | IP     | Role          | Disk           | MAC                 |
 | ------------ | ------ | ------------- | -------------- | ------------------- |
-| `dragon-q6a` | `.206` | control-plane | `/dev/nvme0n1` | `00:48:54:21:1c:22` |
-| `orangepi-5` | `.208` | worker        | `/dev/nvme0n1` | `42:54:0b:cd:de:77` |
+| `dragon-q6a` | `.101` | control-plane | `/dev/nvme0n1` | `00:48:54:21:1c:22` |
+| `orangepi-5` | `.102` | worker        | `/dev/nvme0n1` | `42:54:0b:cd:de:77` |
 
 ## 2. VPS: Towonel hub
 
@@ -238,15 +238,15 @@ controller first, **without** any install document (the system is already
 installed by the image):
 
 ```sh
-talosctl apply-config --insecure --nodes 192.168.1.206 --file <controller>.yaml
-talosctl bootstrap --nodes 192.168.1.206
-talosctl kubeconfig ./kubeconfig --force --nodes 192.168.1.206
+talosctl apply-config --insecure --nodes 192.168.1.101 --file <controller>.yaml
+talosctl bootstrap --nodes 192.168.1.101
+talosctl kubeconfig ./kubeconfig --force --nodes 192.168.1.101
 ```
 
 Then the worker:
 
 ```sh
-talosctl apply-config --insecure --nodes 192.168.1.208 --file <worker>.yaml
+talosctl apply-config --insecure --nodes 192.168.1.102 --file <worker>.yaml
 ```
 
 Finally the apps:
