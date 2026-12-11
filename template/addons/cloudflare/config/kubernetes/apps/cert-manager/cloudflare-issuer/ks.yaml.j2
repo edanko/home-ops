@@ -6,8 +6,10 @@ metadata:
 spec:
   dependsOn:
     - name: cert-manager
+      namespace: cert-manager
     #% if 'external-secrets' in addons %#
     - name: bitwarden-store
+      namespace: external-secrets
     #% endif %#
   healthChecks:
     - apiVersion: cert-manager.io/v1

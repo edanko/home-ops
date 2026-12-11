@@ -6,7 +6,9 @@ metadata:
 spec:
   dependsOn:
     - name: cert-manager
+      namespace: cert-manager
     - name: bitwarden-store
+      namespace: external-secrets
   healthChecks:
     - apiVersion: cert-manager.io/v1
       kind: ClusterIssuer

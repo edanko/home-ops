@@ -1,0 +1,11 @@
+# Cap EPHEMERAL so the data UserVolumeConfig on the same disk has room.
+# Without a cap Talos grows EPHEMERAL to the whole disk at first boot and the
+# user volume fails with "1 have not enough space". 40 GiB covers etcd and
+# containerd images for this small cluster; 72-user-volume.yaml asks for
+# 60-80 GiB of /var/mnt/data from what remains.
+---
+apiVersion: v1alpha1
+kind: VolumeConfig
+name: EPHEMERAL
+provisioning:
+  maxSize: 40GiB

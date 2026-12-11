@@ -6,6 +6,7 @@ metadata:
 spec:
   dependsOn:
     - name: bitwarden-store
+      namespace: external-secrets
   interval: 1h
   patches: []
   path: ./kubernetes/apps/network/cloudflare-dns/app
