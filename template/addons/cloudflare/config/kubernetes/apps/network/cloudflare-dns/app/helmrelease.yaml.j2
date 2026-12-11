@@ -22,12 +22,7 @@ spec:
             key: api-token
     extraArgs:
       - --cloudflare-dns-records-per-page=1000
-      #% if 'towonel' in addons %#
-      # Towonel does SNI passthrough, which Cloudflare proxying breaks:
-      # publish grey-cloud records for routes on the tunnel gateway only.
-      - --gateway-label-filter=network in (towonel)
-      - --gateway-name=envoy-towonel
-      #% else %#
+      #% if 'towonel' not in addons %#
       - --cloudflare-proxied
       #% endif %#
       - --crd-source-apiversion=externaldns.k8s.io/v1alpha1
@@ -37,7 +32,15 @@ spec:
       #% endif %#
     triggerLoopOnEvent: true
     policy: sync
+    #% if 'towonel' in addons %#
+    # Public DNS is the wildcard CNAME from the towonel DNSEndpoint. Deriving
+    # endpoints from HTTPRoutes is wrong here: their gateways are the LAN
+    # LoadBalancer (private A) and envoy-towonel (a ClusterIP), so the gateway
+    # source published 10.43.x.x into public DNS.
+    sources: ["crd"]
+    #% else %#
     sources: ["crd", "gateway-httproute"]
+    #% endif %#
     txtPrefix: k8s.
     txtOwnerId: default
     domainFilters: ["${SECRET_DOMAIN}"]
