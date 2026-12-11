@@ -1,0 +1,153 @@
+---
+# OmniRoute: a self-hosted router that fronts many LLM providers behind one
+# OpenAI-compatible endpoint. It is stateful: providers, API keys and history
+# live in a SQLite database under DATA_DIR, so the volume is not scratch.
+#
+# LAN only, like power-tools and pet-tagger: it holds upstream provider
+# credentials and mints API keys, so it stays off the public tunnel.
+#
+# Storage is `local-path` on purpose. Upstream requires DATA_DIR to support
+# same-filesystem no-overwrite hard links, durable fsync and directory sync,
+# and refuses to migrate (fails closed) on a filesystem that cannot; NFS is a
+# poor fit for SQLite locking regardless. The cost is that the database is
+# bound to one node and dies with it.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: omniroute
+spec:
+  chart:
+    kind: OCIRepository
+    spec:
+      url: oci://ghcr.io/bjw-s-labs/helm/app-template
+      ref:
+        tag: 5.3.0
+  interval: 1h
+  values:
+    controllers:
+      omniroute:
+        annotations:
+          reloader.stakater.com/auto: "true"
+        containers:
+          app:
+            image:
+              repository: docker.io/cheaperinference/omniroute
+              # renovate: datasource=docker depName=cheaperinference/omniroute
+              tag: 3.8.55
+            env:
+              TZ: Europe/Moscow
+              # The image defaults these, but they are the contract this
+              # manifest relies on, so they are stated rather than inherited.
+              PORT: "20128"
+              DATA_DIR: /app/data
+              # The published image already sets this; keep it explicit so a
+              # keyless anonymous proxy cannot appear if that default changes.
+              REQUIRE_API_KEY: "true"
+              # Raised from the image default of 1024 for fan-out combos.
+              OMNIROUTE_MEMORY_MB: "2048"
+              # Browser-facing URL: OAuth callbacks and generated links.
+              NEXT_PUBLIC_BASE_URL: https://omniroute.${SECRET_DOMAIN}
+              JWT_SECRET:
+                valueFrom:
+                  secretKeyRef:
+                    name: omniroute-secret
+                    key: JWT_SECRET
+              API_KEY_SECRET:
+                valueFrom:
+                  secretKeyRef:
+                    name: omniroute-secret
+                    key: API_KEY_SECRET
+              STORAGE_ENCRYPTION_KEY:
+                valueFrom:
+                  secretKeyRef:
+                    name: omniroute-secret
+                    key: STORAGE_ENCRYPTION_KEY
+              INITIAL_PASSWORD:
+                valueFrom:
+                  secretKeyRef:
+                    name: omniroute-secret
+                    key: INITIAL_PASSWORD
+            probes:
+              # The image ships this script (it is its own HEALTHCHECK) and runs
+              # with WorkingDir /app, so exec it the same way.
+              liveness: &probes
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command: ["node", "healthcheck.mjs"]
+                  initialDelaySeconds: 20
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              readiness: *probes
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command: ["node", "healthcheck.mjs"]
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 30
+            resources:
+              requests:
+                cpu: 50m
+                memory: 512Mi
+              limits:
+                memory: 3Gi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
+    defaultPodOptions:
+      enableServiceLinks: false
+      # The image's own user is `node`, uid/gid 1000.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+    service:
+      app:
+        controller: omniroute
+        ports:
+          http:
+            port: 20128
+    route:
+      app:
+        hostnames:
+          - omniroute.${SECRET_DOMAIN}
+        parentRefs:
+          # AdGuard resolves *.oort.eu.org to envoy-external's address, so a
+          # route on envoy-internal alone is unreachable from the LAN.
+          - name: envoy-external
+            namespace: network
+            sectionName: https
+    persistence:
+      data:
+        type: persistentVolumeClaim
+        storageClass: local-path
+        accessMode: ReadWriteOnce
+        size: 10Gi
+        advancedMounts:
+          omniroute:
+            app:
+              - path: /app/data
+      # The image creates /run/codex-appserver and /home/node/.codex at build
+      # time and may write them; /tmp is used by Node. The root stays read-only.
+      tmp:
+        type: emptyDir
+        advancedMounts:
+          omniroute:
+            app:
+              - path: /tmp
+      run:
+        type: emptyDir
+        advancedMounts:
+          omniroute:
+            app:
+              - path: /run
