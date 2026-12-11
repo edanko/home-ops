@@ -18,9 +18,9 @@ spec:
         operator: In
         values: ["envoy-external", "envoy-internal", "k8s-gateway"]
   blocks:
-    - cidr: "192.168.1.211/32"
-    - cidr: "192.168.1.212/32"
-    - cidr: "192.168.1.213/32"
+    - cidr: "192.168.1.111/32"
+    - cidr: "192.168.1.112/32"
+    - cidr: "192.168.1.113/32"
 ---
 apiVersion: cilium.io/v2alpha1
 kind: CiliumL2AnnouncementPolicy
