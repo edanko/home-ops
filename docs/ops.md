@@ -304,6 +304,35 @@ Follow [AGENTS.md](../AGENTS.md): look it up on <https://kubesearch.dev>, put
 it in the template (not in the rendered tree), use `ExternalSecret` for
 secrets, attach public routes to both gateways.
 
+### Git → cluster: the push webhook
+
+Flux does not wait for its poll interval: GitHub posts every push to the
+`flux-webhook` Receiver, so a `git push` reconciles within seconds.
+
+```sh
+kubectl -n flux-system get receiver flux-webhook -o jsonpath='{.status.webhookPath}'
+```
+
+- URL: `https://flux-webhook.${domain}` + that path.
+- Secret: `flux-webhook-token.txt` (gitignored) — the same value is stored in
+  the GitHub hook; rotating it means updating both.
+- Reachability: the route is on **both** gateways, and DNS is the
+  `*.oort.eu.org` record, so it works from GitHub and from the LAN.
+- Re-create it on a new repository or fork:
+
+    ```sh
+    gh api repos/<owner>/<repo>/hooks -X POST \
+      -f name=web -F active=true -f events[]=push \
+      -f "config[url]=https://flux-webhook.<domain><path>" \
+      -f "config[content_type]=json" \
+      -f "config[secret]=$(cat flux-webhook-token.txt)" \
+      -f "config[insecure_ssl]=0"
+    ```
+
+- Verify: `gh api repos/<owner>/<repo>/hooks` then ping it, or check the
+  receiver's deliveries (`200 OK`). A `400` from GitHub's redelivery means the
+  signature is wrong — the secret does not match.
+
 ### Change the cluster config
 
 `cluster.toml` → `mise run configure` → run the tests → commit → push. Flux
