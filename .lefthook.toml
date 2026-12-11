@@ -44,6 +44,12 @@ glob = ["*.sops.*"]
 exclude = [".sops.yaml", "template/**"]
 run = "mise run //:check-sops {staged_files}"
 
+# Catches secrets outside the sops files: a token pasted into a document or a
+# sensitive path force-added with `git add -f`. check-sops alone only looks at
+# *.sops.* and would miss both.
+[pre-commit.commands.check-secrets]
+run = "mise run //:check-secrets {staged_files}"
+
 [pre-commit.commands.shellcheck]
 glob = ["*.sh"]
 run = "shellcheck {staged_files}"
