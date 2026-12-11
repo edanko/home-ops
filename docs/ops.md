@@ -1,106 +1,288 @@
 # Operations
 
-What differs from the upstream [cluster-template](../README.md).
+Day-2 guide for this cluster. For how it was built, see
+[bootstrap.md](bootstrap.md); for the upstream template, [../README.md](../README.md).
 
-## Nodes
+## Cluster at a glance
 
-| Node         | IP            | Role          | Talos                                       |
-| ------------ | ------------- | ------------- | ------------------------------------------- |
-| `dragon-q6a` | 192.168.1.206 | control-plane | v1.15.0-rc.0, **custom build**              |
-| `orangepi-5` | 192.168.1.208 | worker        | v1.15.0-rc.0, factory schematic `b0c4e22f…` |
+|                    |                                                                                 |
+| ------------------ | ------------------------------------------------------------------------------- |
+| Nodes              | `dragon-q6a` `192.168.1.206` control-plane, `orangepi-5` `192.168.1.208` worker |
+| Talos / Kubernetes | v1.15.0-rc.0 / v1.37.1                                                          |
+| Kernel             | `7.3.8-talos` (Q6A: custom build with `qcs6490-npu-dsp`)                        |
+| CNI                | Cilium 1.20.5, kube-proxy replacement, L2 announcements                         |
+| Ingress            | Envoy Gateway 1.10.0: `envoy-internal`, `envoy-external`, `envoy-towonel`       |
+| DNS                | Cloudflare (public, grey cloud) · AdGuard (LAN) · k8s-gateway                   |
+| Secrets            | External Secrets Operator 0.20.4 + Bitwarden Secrets Manager                    |
+| GitOps             | Flux (flux-operator 0.64.0) from `github.com/edanko/home-ops`                   |
+| Public path        | Towonel tunnel via the `edge-spb` VPS                                           |
 
-Addresses: Kubernetes API `192.168.1.210`, `envoy-internal` `.211`,
-`envoy-external` `.212`, `k8s-gateway` `.213`. Cilium announces them with L2;
-the OpenWrt router runs no BGP.
+Addresses: API VIP `.210`, `envoy-internal` `.211`, `envoy-external` `.212`,
+`k8s-gateway` `.213`. Cilium announces the VIPs with L2; the OpenWrt router
+runs no BGP daemon, so do not switch `cilium.announce` to `bgp` without one.
 
-Both nodes install Talos to the NVMe disk and carve out a 60–80 GiB
-`UserVolumeConfig` at `/var/mnt/data` for application data.
+> ICMP to a Cilium L2 VIP is not answered by design ("no ping"). Test with TCP
+> (`curl`) instead, or you will chase a non-problem.
 
-### Dragon Q6A
+## Access
 
-The board runs a custom Talos image built in `talos-radxa-dragon-q6a`
-(Linux 7.3.x, `qcs6490-npu-dsp` extension). Its firmware has no EFI variable
-services, so the stock installer aborts while writing boot variables:
+| File                                   | Holds                                     | In Git                         |
+| -------------------------------------- | ----------------------------------------- | ------------------------------ |
+| `kubeconfig`                           | cluster-admin kubeconfig                  | no (gitignored)                |
+| `talos/talosconfig`                    | Talos admin certs                         | no                             |
+| `talos/secrets.sops.yaml`              | **cluster PKI** bundle                    | yes, sops-encrypted            |
+| `age.key`                              | the key every sops file needs             | no — **back it up**            |
+| `cluster.toml`                         | the single source of truth for config     | no (holds the Bitwarden token) |
+| `deploy.key`, `flux-webhook-token.txt` | not used (https:// repo, provider-driven) | no                             |
 
-- Apply configuration with `mise run //talos:apply-node dragon-q6a`. This
-  only pushes the config.
-- **Do not upgrade it with `topf upgrade` / `talosctl upgrade`.** Change the
-  OS with an ESP-only update, which keeps etcd and the cluster.
-- To install initially, flash the image from the porting repo and let the
-  node boot into maintenance mode before `mise run //bootstrap:talos`.
+Regenerate credentials offline from the secrets bundle:
 
-### Kernel modules and BTF (why efi_pstore is blacklisted)
+```sh
+mise run //talos:talosconfig
+mise run //talos:kubeconfig
+```
 
-The Q6A runs our own kernel but Talos' initramfs, whose modules are Sidero's
-build. Module BTF type IDs refer to Sidero's vmlinux, so Cilium's CO-RE
-relocation fails on the first module that exposes BTF (`efi_pstore`:
-"offset ... is not the beginning of a string") and the datapath never loads —
-the node stays Ready-less and pods hang in ContainerCreating.
+## Storage
 
-The fix is to not load that module: every boot entry carries
-`module_blacklist=efi_pstore` (source: `config/esp/entries/*.conf` in the
-porting repo; the installed ESP on the NVMe was patched in place, next to a
-`talos.conf.bak`). Keep it if you rebuild the image.
+Talos is installed to the NVMe on both nodes; there is no SD card in the
+boot path.
+
+| Partition            | Mount           | Purpose                                              |
+| -------------------- | --------------- | ---------------------------------------------------- |
+| `p1` EFI             | —               | boot entries, kernel, DTB, initramfs                 |
+| `p3` STATE           | `/system/state` | machine config                                       |
+| `p4` EPHEMERAL       | `/var`          | etcd, containerd images, logs — capped at **40 GiB** |
+| `p5` data (`u-data`) | `/var/mnt/data` | xfs, `noatime`, 60–80 GiB, application data          |
+
+EPHEMERAL is capped in `template/config/talos/all/74-ephemeral-volume.yaml.j2`.
+Without the cap Talos grows it to the whole disk at first boot and the data
+volume fails with `1 have not enough space`.
+
+Application data on `/var/mnt/data` is **not** backed up by anything yet. Treat
+it as local, disposable storage until a backup target is added.
+
+## DNS, three layers
+
+1. **Public** — Cloudflare, grey cloud only. Tunnelled names must stay
+   unproxied: Cloudflare's proxy terminates TLS and rewrites SNI, which breaks
+   Towonel's passthrough.
+2. **LAN** — AdGuard Home at `192.168.1.170` (web UI `:3000`), admin
+   credentials are in your password manager.
+    - conditional forward `[/oort.eu.org/]192.168.1.213` → cluster names resolve
+      to the LAN gateway via `k8s-gateway`;
+    - rewrites `tunnel.oort.eu.org` and `external.oort.eu.org` → `31.77.169.193`
+      (the VPS). Without them the forward swallows the hub names and they
+      NXDOMAIN on the LAN.
+3. **Nodes** — public resolvers (`1.1.1.1`, `1.0.0.1`), configured as
+   `network.dns_servers` in `cluster.toml`. Nodes must not use AdGuard: see the
+   explanation in [bootstrap.md](bootstrap.md#why-the-node-dns-servers-are-public-resolvers).
+
+`external-dns` publishes grey-cloud CNAMEs to `tunnel.oort.eu.org` for routes
+attached to `envoy-towonel`.
 
 ## Public access: Towonel
 
 ```text
-internet ──▶ edge-spb (tunnel.oort.eu.org)
-              ├─ Caddy :443  SNI demux
-              └─ towonel edge ──QUIC──▶ towonel-agent (network)
-                                             │ PROXY v2
-                                             ▼
-                                        envoy-towonel ──▶ apps
+internet ──▶ edge-spb / 31.77.169.193  (tunnel.oort.eu.org)
+              ├─ Caddy :443   SNI demux, PROXY v2
+              └─ towonel edge :4443
+                     │ QUIC :51820/udp
+                     ▼
+              towonel-agent (network, 2 replicas)
+                     │ PROXY v2
+                     ▼
+              envoy-towonel (ClusterIP, PROXY protocol)
+                     ▼
+                  app HTTPRoute
 ```
 
-- TLS terminates in the cluster; the VPS never sees plaintext.
-- The agent is the `towonel` add-on. Its SNI list is `[addons.towonel]` in
-  `cluster.toml`; the hub's invite must grant the same patterns
-  (`ansible/inventory/group_vars/vps.yaml`).
+- TLS terminates in the cluster with a Let's Encrypt certificate issued by
+  `cert-manager` (Cloudflare DNS-01). The VPS never sees plaintext.
+- The agent's SNI list comes from `[addons.towonel].hostnames` in
+  `cluster.toml` plus `oort.eu.org`, `*.oort.eu.org` and `external.oort.eu.org`.
+- The hub only serves patterns granted to the invite. A pattern missing there
+  makes the agent log `hostname_not_owned` and the hostname fail while the
+  deployment still looks healthy.
 - The invite token is the Bitwarden secret `TOWONEL_INVITE_TOKEN`.
-- The hub is managed by Ansible: see [ansible/README.md](../ansible/README.md).
-- Cloudflare is DNS-only. `external-dns` publishes grey-cloud CNAMEs to
-  `tunnel.oort.eu.org` for routes on `envoy-towonel`.
+- Wildcards match **one** label: `*.oort.eu.org` does not cover
+  `a.b.oort.eu.org`.
 
-Exposing a new public app: add an `HTTPRoute` on `envoy-towonel`. It needs
-no tunnel change while its hostname is `*.oort.eu.org` or
-`external.oort.eu.org`; a deeper name or another domain also needs the SNI
-list, the hub invite, and (for a new zone) the Cloudflare token's scope.
+### Expose a new public app
 
-Cloudflare's WAF is no longer in the path for these hostnames.
+1. Add the app under `template/config/kubernetes/apps/<ns>/<app>/` (or an
+   add-on) and render.
+2. Point its `HTTPRoute` at **both** gateways:
+   `envoy-towonel` (public) and `envoy-external` (LAN).
+3. Under `*.oort.eu.org` nothing else is needed — DNS, certificate and the
+   tunnel wildcard already cover it.
+4. A deeper name or another domain also needs:
+   `[addons.towonel].hostnames` + `mise run configure`, the same pattern on the
+   hub invite (`ansible/inventory/group_vars/vps.yaml`, then
+   `towonel invite add-hostnames --id <id> --hostnames '<pattern>'`), and an
+   agent restart — the agent publishes its SNI list only at session start.
 
-## Home DNS: split horizon
+> Cloudflare's WAF/bot protection is **not** in the path for tunnelled
+> hostnames any more. Add Coraza or similar in Envoy if that is needed.
 
-AdGuard Home (`192.168.1.170`) forwards `oort.eu.org` to k8s-gateway
-(`192.168.1.213`), so LAN clients reach `envoy-internal` directly:
+## Secrets
 
+- `ClusterSecretStore/bitwarden` is bound to one organization and project
+  (`[addons.external-secrets]` in `cluster.toml`).
+- Apps consume secrets as `ExternalSecret`s with individual `data:` entries.
+  Never `dataFrom.find` (it returns the whole organization) and never commit a
+  plain Secret.
+- Only one secret stays in Git: the machine-account access token
+  (`kubernetes/apps/external-secrets/bitwarden-store/app/access-token.sops.yaml`).
+- Bitwarden key names are project-wide unique. Current keys:
+  `CLOUDFLARE_API_TOKEN`, `TOWONEL_INVITE_TOKEN`.
+- Self-hosting Bitwarden later only changes `api_url`, `identity_url` and the
+  IDs; every `ExternalSecret` keeps the store name.
+
+Add a secret:
+
+```sh
+# 1. in Bitwarden: create <KEY> in the project
+# 2. in the app:
+#    spec.data: [{secretKey: <ENV>, remoteRef: {key: <KEY>}}]
+# 3. render, commit, push; ESO syncs within refreshInterval (1h) or on demand:
+kubectl -n <ns> annotate externalsecret <name> force-sync=$(date +%s) --overwrite
 ```
-[/oort.eu.org/]192.168.1.213
+
+## Puppet-free node management
+
+```sh
+mise run //talos:apply-node dragon-q6a      # config only (diff + confirm)
+mise run //talos:diff                       # what would change
+mise run //talos:nodes                      # status
+mise run //talos:etcd-snapshot              # snapshot to .private/etcd/
+mise run //talos:kubeconfig                 # regenerate admin kubeconfig
 ```
 
-Add it under AdGuard **Settings → DNS settings → Upstream DNS servers**.
+### Dragon Q6A rules
 
-## Secrets: Bitwarden Secrets Manager
+- **Never** `mise run //talos:upgrade` or `talosctl upgrade` on this node. It
+  runs a custom kernel/DTB; the stock installer writes a UKI with someone
+  else's device tree. Update the OS by flashing a new image (or an ESP-only
+  update), never through the installer path.
+- `schematic_id` in `cluster.toml` is a **sentinel**, not a factory schematic.
+- The boot entries carry `module_blacklist=efi_pstore`. Keep it: the initramfs
+  ships Sidero-built modules whose BTF refers to Sidero's kernel, and Cilium's
+  CO-RE relocation fails on the first module exposing BTF
+  (`efi_pstore`), leaving the node Ready-less. Source of truth:
+  `config/esp/entries/*.conf` in the porting repo.
+- Do not use `talosctl reset` casually: it wiped the SD's boot region once and
+  left the board unbootable. Prefer reflashing, or `--system-labels-to-wipe`.
 
-External Secrets Operator syncs secrets from Bitwarden into the cluster.
+### Orange Pi 5
 
-- Store: `ClusterSecretStore/bitwarden`, tied to one organization and
-  project (`[addons.external-secrets]` in `cluster.toml`).
-- One secret stays in Git, sops-encrypted: the machine-account access token.
-- Reference secrets by name with individual `data` entries. Do not use
-  `dataFrom.find`: it returns every secret in the organization.
-- Names must be unique in the project.
-- To self-host Bitwarden later, change `api_url`, `identity_url` and the IDs
-  in `cluster.toml`. Every `ExternalSecret` keeps its store name.
+Factory image, stock UKI, upgradeable normally. `talosctl get systemdisk` tells
+you which medium it boots from — it must say `nvme0n1`; if it says `mmcblk0`,
+follow the copy procedure in [bootstrap.md](bootstrap.md#orange-pi-5--factory-image).
 
-## Bootstrap order
+## Adds and changes
 
-1. `cluster.toml`: fill in the Bitwarden organization ID, project ID and
-   access token.
-2. Bitwarden Secrets Manager, project `home-ops`: create
-   `CLOUDFLARE_API_TOKEN` and `TOWONEL_INVITE_TOKEN`.
-3. Cloudflare DNS: grey-cloud records `tunnel`, `external`, `*` → the VPS IP.
-4. VPS: `ansible-playbook ansible/playbooks/vps.yaml`, then create the
-   invite and store its token (see ansible/README.md).
-5. `mise run configure`, commit, push.
-6. `mise run //bootstrap:talos`, then `mise run //bootstrap:apps`.
+### Add a node
+
+1. Flash/boot Talos v1.15.0-rc.0 in maintenance mode.
+2. Add `[[nodes]]` to `cluster.toml` (name, address, controller flag, disk,
+   MAC, `schematic_id`).
+3. `mise run configure`, commit, push.
+4. `talosctl apply-config --insecure --nodes <ip> --file talos/rendered/<name>.yaml`.
+   For controllers, `talosctl bootstrap` only on the first one.
+
+### Add an application
+
+Follow [AGENTS.md](../AGENTS.md): look it up on <https://kubesearch.dev>, put
+it in the template (not in the rendered tree), use `ExternalSecret` for
+secrets, attach public routes to both gateways.
+
+### Change the cluster config
+
+`cluster.toml` → `mise run configure` → run the tests → commit → push. Flux
+applies Kubernetes changes; **Talos** changes additionally need
+`mise run //talos:apply-node <node>`.
+
+## Verification
+
+```sh
+kubectl get nodes
+kubectl get ks -A --no-headers | awk '$4!="True"'
+kubectl get hr -A --no-headers | awk '$4!="True"'
+kubectl get certificates -A
+flux get sources git -A
+
+# public path (bypassing LAN split DNS)
+curl -s -o /dev/null -w '%{http_code}\n' \
+  --resolve echo.oort.eu.org:443:31.77.169.193 https://echo.oort.eu.org/
+# LAN path
+curl -s -o /dev/null -w '%{http_code}\n' https://echo.oort.eu.org/
+```
+
+Both should return `200` (`echo` is the canary app). A route-less host returns
+Envoy's `404`; an unadvertised SNI gets a TLS error instead.
+
+## Current state and open items
+
+As built (2026-12-11):
+
+- `dragon-q6a` boots from its NVMe and runs the control plane.
+- `orangepi-5` is joined and Ready, but `talosctl get systemdisk` still reports
+  `mmcblk0` — it boots from the SD card. Its boot region is already written and
+  hash-verified on the NVMe, so the switch is: power off, remove the SD, power
+  on, then apply `talos/rendered/orangepi-5.yaml` so STATE/EPHEMERAL are
+  created on the NVMe. See
+  [bootstrap.md](bootstrap.md#orange-pi-5--factory-image).
+
+## Backups
+
+| What                      | Where                                        | Why                                                    |
+| ------------------------- | -------------------------------------------- | ------------------------------------------------------ |
+| `age.key`                 | your password manager / offline copy         | without it no sops file can be decrypted               |
+| `talos/secrets.sops.yaml` | in Git (encrypted)                           | cluster PKI; a reflash is recoverable with it          |
+| `cluster.toml`            | not in Git — keep a copy                     | the whole cluster definition                           |
+| VPS `towonel-data`        | `/var/lib/docker/volumes/towonel-data/_data` | hub keys; losing `invite_hash.key` invalidates invites |
+| etcd                      | `mise run //talos:etcd-snapshot`             | cluster state                                          |
+
+`/var/mnt/data` (PersistentVolumes) is **not** backed up.
+
+## Troubleshooting
+
+| Symptom                                         | Likely cause                     | Check / fix                                                                                                                       |
+| ----------------------------------------------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Pods stuck `ContainerCreating`, node Ready-less | Cilium datapath not loaded       | `kubectl -n kube-system logs ds/cilium --tail=200 \| grep -i btf`; check `/sys/kernel/btf` for module entries (Q6A: `efi_pstore`) |
+| Node `NotReady` after boot, no network          | bonding missing from kernel      | `talosctl get links`; kernel must have `CONFIG_BONDING=y`                                                                         |
+| `ExternalSecret` not synced                     | store/token/key name wrong       | `kubectl get clustersecretstore bitwarden -o yaml`; `kubectl describe externalsecret <n>`                                         |
+| TLS error through the tunnel                    | edge/route/policy problem        | `curl` the VPS IP with `--resolve`; check agent log for `hostname_not_owned`; `ClientTrafficPolicy` must be attached              |
+| `404` through the tunnel but `200` on LAN       | route missing on `envoy-towonel` | add the parentRef                                                                                                                 |
+| Agent can't bootstrap (`dns error`)             | node resolver is AdGuard         | node DNS must be public resolvers                                                                                                 |
+| `https://tunnel.…` NXDOMAIN on LAN              | rewrite missing in AdGuard       | add rewrite to the VPS IP                                                                                                         |
+| Cert not issuing                                | Cloudflare token scope / DNS-01  | `kubectl -n network describe certificate oort-eu.org-production`                                                                  |
+| `u-data` not provisioned                        | EPHEMERAL took the disk          | `74-ephemeral-volume.yaml.j2` cap; wipe STATE/EPHEMERAL and re-apply                                                              |
+| Flux: `kustomizations … not found`              | cross-namespace `dependsOn`      | add `namespace:`                                                                                                                  |
+
+Useful one-liners:
+
+```sh
+# what is the agent doing?
+kubectl -n network logs -l app.kubernetes.io/name=towonel-agent --tail=20
+
+# hub side
+ssh edge-spb 'sudo journalctl -u towonel-hub -n 50 -o cat'
+
+# which disk did the node boot?
+talosctl get systemdisk --nodes 192.168.1.208
+
+# is the module BTF trap back?
+talosctl get extensions --nodes 192.168.1.206
+```
+
+## Known limitations
+
+- Single control-plane node: etcd has no quorum redundancy. The Q6A is a
+  single point of failure until two more controllers join.
+- Two nodes only; the plan is two more Q6A-class boards.
+- The Q6A cannot be upgraded through Talos; every kernel/Talos change means a
+  new image and a reflash of its NVMe.
+- No backup for application data, no WAF in front of tunnelled hostnames.
+- `cluster.toml` is not in Git (template default); the repo alone cannot
+  reproduce the cluster without it.
