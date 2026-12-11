@@ -9,10 +9,6 @@ metadata:
   name: envoy-towonel
   labels:
     network: towonel
-    # k8s_gateway answers LAN queries with the status address of a route's
-    # parent, and this gateway's is a ClusterIP. Ask it to skip this object so
-    # the LAN answer stays the real LAN address from envoy-external.
-    k8s-gateway.dns/ignore: "true"
 spec:
   gatewayClassName: envoy
   infrastructure:
