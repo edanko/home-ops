@@ -11,6 +11,7 @@ RestartSec=5
 ExecStartPre=-/usr/bin/docker rm -f {{ towonel_hub_container_name }}
 ExecStartPre=/usr/bin/docker pull {{ towonel_hub_image }}:{{ towonel_hub_version }}
 ExecStart=/usr/bin/docker run --rm --name {{ towonel_hub_container_name }} \
+  -p 80:80 \
   -p 443:443 \
   -p 51820:51820/udp \
   -v {{ towonel_hub_volume }}:/data \

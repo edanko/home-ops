@@ -25,6 +25,14 @@
 }
 
 # Caddy's own cert for the hub name; plain HTTP to the hub behind it.
+# Plain HTTP. Browsers and mobile clients try :80 first when the scheme is
+# omitted (or before an HSTS upgrade), and a refused connection reads as "site
+# can't be reached" even though :443 works. Redirect instead of ignoring it.
+http:// {
+	bind 0.0.0.0
+	redir https://{host}{uri} permanent
+}
+
 {{ towonel_hub_domain }}:{{ towonel_hub_caddy_tls_port }} {
 	bind 127.0.0.1
 	tls {
