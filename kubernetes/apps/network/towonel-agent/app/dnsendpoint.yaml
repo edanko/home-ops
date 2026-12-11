@@ -1,5 +1,6 @@
-# Unproxied (grey-cloud) CNAMEs to the hub: Cloudflare proxying would break
-# the SNI passthrough the edge depends on. Cloudflare flattens the apex.
+# Grey-cloud records: Cloudflare proxying would break the SNI passthrough the
+# edge depends on. The apex is an A record rather than a CNAME because mail
+# (MX/TXT) lives at the same name and a CNAME may not coexist with those types.
 ---
 apiVersion: externaldns.k8s.io/v1alpha1
 kind: DNSEndpoint
@@ -8,8 +9,8 @@ metadata:
 spec:
   endpoints:
     - dnsName: "oort.eu.org"
-      recordType: CNAME
-      targets: ["tunnel.oort.eu.org"]
+      recordType: A
+      targets: ["31.77.169.193"]
       providerSpecific:
         - name: cloudflare/proxied
           value: "false"

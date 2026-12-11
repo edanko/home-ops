@@ -1,4 +1,5 @@
 import json
+from ipaddress import IPv4Address
 from typing import Annotated, Self
 
 from addons import Addon
@@ -39,6 +40,10 @@ class Towonel(Addon):
 
     # DNS name of the hub on the VPS; public records CNAME to it.
     hub_host: Annotated[str, StringConstraints(pattern=HOSTNAME_PATTERN)] = ""
+    # Hub address. The apex carries MX/TXT (mail), so it gets an A record
+    # instead of a CNAME, which RFC 1034 forbids next to those types. The rest
+    # of the names stay CNAMEs to hub_host.
+    hub_ip: IPv4Address | None = None
     # Hostname patterns the agent advertises and the hub must grant. Keep the
     # hub's invite allowlist (ansible/roles/towonel-hub) a superset of this.
     hostnames: list[Annotated[str, StringConstraints(pattern=HOSTNAME_PATTERN)]] = Field(default_factory=list)

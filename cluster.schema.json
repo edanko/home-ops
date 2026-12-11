@@ -61,6 +61,7 @@
           "default": {
             "enabled": false,
             "hub_host": "",
+            "hub_ip": null,
             "hostnames": [],
             "agent_tag": "1.16.0"
           }
@@ -698,6 +699,19 @@
           "title": "Hub Host",
           "type": "string"
         },
+        "hub_ip": {
+          "anyOf": [
+            {
+              "format": "ipv4",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Hub Ip"
+        },
         "hostnames": {
           "items": {
             "pattern": "^(\\*\\.)?([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$",
@@ -825,7 +839,8 @@
           "agent_tag": "1.16.0",
           "enabled": false,
           "hostnames": [],
-          "hub_host": ""
+          "hub_host": "",
+          "hub_ip": null
         },
         "unifi-dns": {
           "api_key": "",

@@ -1,5 +1,7 @@
-# Unproxied (grey-cloud) CNAMEs to the hub: Cloudflare proxying would break
-# the SNI passthrough the edge depends on. Cloudflare flattens the apex.
+# Grey-cloud records: Cloudflare proxying would break the SNI passthrough the
+# edge depends on. The apex is an A record rather than a CNAME because mail
+# (MX/TXT) lives at the same name and a CNAME may not coexist with those types.
+#% set names = towonel_hostnames(addons.towonel.hostnames, domain.name) %#
 ---
 apiVersion: externaldns.k8s.io/v1alpha1
 kind: DNSEndpoint
@@ -7,7 +9,15 @@ metadata:
   name: towonel-agent
 spec:
   endpoints:
-    #% for hostname in towonel_hostnames(addons.towonel.hostnames, domain.name) %#
+    #% if addons.towonel.hub_ip %#
+    - dnsName: "#{ domain.name }#"
+      recordType: A
+      targets: ["#{ addons.towonel.hub_ip }#"]
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "false"
+    #% endif %#
+    #% for hostname in names if hostname != domain.name or not addons.towonel.hub_ip %#
     - dnsName: "#{ hostname }#"
       recordType: CNAME
       targets: ["#{ addons.towonel.hub_host }#"]
