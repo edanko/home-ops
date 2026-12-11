@@ -294,34 +294,43 @@ Envoy's `404`; an unadvertised SNI gets a TLS error instead.
 As built (2026-12-11):
 
 - `dragon-q6a` boots from its NVMe and runs the control plane.
-- `orangepi-5` is joined and Ready but **boots from its SD card**
-  (`talosctl get systemdisk` → `mmcblk0`). Never remove that card: the NVMe is
-  not bootable on this board today (see below), and without it the board only
-  powers up to U-Boot.
-- Because it has no `u-data` volume, its `local-path` volumes live under
-  `/var/local-path` on the SD (per-node path map above). It is fully
-  schedulable; only NVMe-backed storage is missing there.
+- `orangepi-5` is joined and Ready and **boots from its NVMe**
+  (`SystemDisk: nvme0n1`), with EPHEMERAL 42.9 GiB at `/var` and an 82 GiB data
+  volume at `/var/mnt/data`. Its SSD has logged media errors — see the warning
+  below before trusting it with data.
 
-### Why the OPi does not boot from NVMe yet
+### How the OPi was moved to NVMe (and a drive-health warning)
 
-We wrote the SD's boot region onto its NVMe and hash-verified it, yet the board
-came up with the **U-Boot** network stack (DHCP lease, no TCP ports, black
-HDMI) and never reached Talos. The NVMe does contain a Talos install
-(`EFI/boot/BOOTAA64.efi`, `dtb`, `ubootefi.var` on the EFI partition;
-`A/vmlinuz` + `grub/grub.cfg` on BOOT; XFS `STATE`) — so the payload is there
-and the boot chain is the rockchip U-Boot → GRUB path, not a UKI.
+The board's factory image boots as rockchip **U-Boot → GRUB**, with
+`A/vmlinuz` on the BOOT partition, not a UKI.
 
-Most likely the U-Boot on the medium does not chainload NVMe on this board
-(rockchip U-Boot commonly needs to live in SPI NOR for that), or the firmware's
-boot order does not reach it. The factory image download is throttled to
-~160 B/s from here, and the SBC overlay (`siderolabs/sbc-rockchip`) no longer
-pulls anonymously, so a known-good image could not be rebuilt to test the
-alternative hypothesis.
+The first attempt copied the SD's boot region onto the NVMe and hash-verified
+it, but the board then came up in **U-Boot's network stack only** (DHCP lease,
+no TCP ports, black HDMI) and never reached Talos. The copy had carried the
+SD's _expanded_ GPT — six partitions sized for the 63 GB card, with the backup
+header in a place the board would not use.
 
-Next step for whoever picks this up: write a U-Boot with NVMe support to the
-board's SPI NOR (Radxa tooling), or obtain the factory raw image and write it
-whole, then re-test. Do not keep flashing experiments at the SD card — it is
-the board's only working boot medium.
+The fix was to write the **true factory image** (`metal-arm64.raw.xz` from the
+image factory, 2.2 GB, GPT of EFI 100 MiB / BIOS 1 MiB / BOOT 2000 MiB /
+META 1 MiB) whole to `/dev/nvme0n1` from a privileged container, with the
+sha256 verified afterwards. On the next boot Talos came up in maintenance with
+`SystemDisk: nvme0n1`, and applying the worker config created EPHEMERAL
+(40 GiB cap) and the 82 GiB data volume.
+
+**Warning: that NVMe is not healthy.** Under the install it logged
+`nvme nvme0: frozen state error detected, reset controller` and
+`nvme0n1: I/O Cmd(0x2) ... I/O Error (sct 0x3 / sc 0x71)` — media/data
+integrity errors, unrecovered reads — and XFS shut EPHEMERAL down until the
+next boot. After one warm reboot the drive did not probe at all
+(`error -ENODEV: probe failed`) and the board fell back to maintenance with no
+system disk; a **cold** power cycle brought it back. It is usable today, but
+treat it as suspect: it is the system disk, and `sct 0x3` means bad media.
+Replace the SSD (any M.2 2230/2242) or run the board from SD again if it
+recurs.
+
+If the SD route is ever needed again: keep the card in as the system disk and
+add `/var/local-path` as the node's `local-path` path in the `nodePathMap`
+(`/var/mnt/data` does not exist there).
 
 ## Backups
 
@@ -376,8 +385,9 @@ talosctl get extensions --nodes 192.168.1.206
 - No backup for application data, no WAF in front of tunnelled hostnames.
 - Application data is not backed up: `local-path` volumes live on one node's
   NVMe and the NFS share is a single NAS with no snapshot/backup job.
-- `orangepi-5` boots from SD, so its `local-path` volumes sit on the SD card
-  (wear and latency); only `dragon-q6a` has NVMe-backed local storage.
+- `orangepi-5`'s NVMe has logged media/data-integrity errors
+  (`sct 0x3 / sc 0x71`) and once failed to probe until a cold power cycle. It is
+  the node's system disk, so treat it as a hardware risk.
 - `local-path` is node-local: a pod that needs its volume must stay on the
   node that provisioned it (no rescheduling guarantee). Use `nfs` for anything
   that must follow a pod or be shared.
