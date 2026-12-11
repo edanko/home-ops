@@ -68,6 +68,14 @@ Three, from the `storage` namespace (`template/config/kubernetes/apps/storage/`)
 | `nfs-fast`                 | Unraid SSD pool: `192.168.1.170:/mnt/user/fast-share`                      | `Immediate`, `RWO`            | `Retain` | shared data where latency matters         |
 | `nfs`                      | Unraid array: `192.168.1.170:/mnt/user/k8s`                                | `Immediate`, `RWO`            | `Retain` | capacity, data that should survive a node |
 
+`local-path` uses a **per-node path map**: `dragon-q6a` serves volumes from
+`/var/mnt/data/local-path` (NVMe), every other node falls back to
+`/var/local-path` (EPHEMERAL, on whatever medium it booted). That fallback is
+what keeps the SD-booted `orangepi-5` usable — it has no `u-data` volume, and a
+single shared path would fail there with
+`mkdir /var/mnt/data: read-only file system`. When a node moves to NVMe, add it
+to the map so its volumes land on the data volume instead.
+
 `local-path` deliberately does **not** use Talos' default
 `/opt/local-path-provisioner`: that path is an overlay backed by RAM, so data
 written there is lost on reboot. It uses the NVMe data volume instead.
@@ -286,15 +294,34 @@ Envoy's `404`; an unadvertised SNI gets a TLS error instead.
 As built (2026-12-11):
 
 - `dragon-q6a` boots from its NVMe and runs the control plane.
-- `orangepi-5` is joined, but `talosctl get systemdisk` still reports
-  `mmcblk0` — it boots from the SD card. Because of that its `u-data` volume
-  cannot provision (`disk.transport == "nvme" && system_disk` matches nothing),
-  so `local-path` cannot work there; the node is **cordoned** until it is
-  migrated. Its boot region is already written and hash-verified on the NVMe,
-  so the switch is: power off, remove the SD, power on, apply
-  `talos/rendered/orangepi-5.yaml`, confirm `u-data` mounts at
-  `/var/mnt/data`, then `kubectl uncordon orangepi-5`. See
-  [bootstrap.md](bootstrap.md#orange-pi-5--factory-image).
+- `orangepi-5` is joined and Ready but **boots from its SD card**
+  (`talosctl get systemdisk` → `mmcblk0`). Never remove that card: the NVMe is
+  not bootable on this board today (see below), and without it the board only
+  powers up to U-Boot.
+- Because it has no `u-data` volume, its `local-path` volumes live under
+  `/var/local-path` on the SD (per-node path map above). It is fully
+  schedulable; only NVMe-backed storage is missing there.
+
+### Why the OPi does not boot from NVMe yet
+
+We wrote the SD's boot region onto its NVMe and hash-verified it, yet the board
+came up with the **U-Boot** network stack (DHCP lease, no TCP ports, black
+HDMI) and never reached Talos. The NVMe does contain a Talos install
+(`EFI/boot/BOOTAA64.efi`, `dtb`, `ubootefi.var` on the EFI partition;
+`A/vmlinuz` + `grub/grub.cfg` on BOOT; XFS `STATE`) — so the payload is there
+and the boot chain is the rockchip U-Boot → GRUB path, not a UKI.
+
+Most likely the U-Boot on the medium does not chainload NVMe on this board
+(rockchip U-Boot commonly needs to live in SPI NOR for that), or the firmware's
+boot order does not reach it. The factory image download is throttled to
+~160 B/s from here, and the SBC overlay (`siderolabs/sbc-rockchip`) no longer
+pulls anonymously, so a known-good image could not be rebuilt to test the
+alternative hypothesis.
+
+Next step for whoever picks this up: write a U-Boot with NVMe support to the
+board's SPI NOR (Radxa tooling), or obtain the factory raw image and write it
+whole, then re-test. Do not keep flashing experiments at the SD card — it is
+the board's only working boot medium.
 
 ## Backups
 
@@ -349,6 +376,8 @@ talosctl get extensions --nodes 192.168.1.206
 - No backup for application data, no WAF in front of tunnelled hostnames.
 - Application data is not backed up: `local-path` volumes live on one node's
   NVMe and the NFS share is a single NAS with no snapshot/backup job.
+- `orangepi-5` boots from SD, so its `local-path` volumes sit on the SD card
+  (wear and latency); only `dragon-q6a` has NVMe-backed local storage.
 - `local-path` is node-local: a pod that needs its volume must stay on the
   node that provisioned it (no rescheduling guarantee). Use `nfs` for anything
   that must follow a pod or be shared.
