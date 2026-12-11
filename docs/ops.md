@@ -141,12 +141,22 @@ If a node boots from SD (no `u-data`), provisioning there fails with
     - rewrites `tunnel.oort.eu.org` and `external.oort.eu.org` → `31.77.169.193`
       (the VPS). Without them the forward swallows the hub names and they
       NXDOMAIN on the LAN.
+    - a rewrite `*.oort.eu.org → 192.168.1.212` wins over the forward, so LAN
+      clients always get the LAN gateway. Without it `k8s_gateway` answers a
+      route with **every** parent's status address, and `envoy-towonel`'s is a
+      ClusterIP (`10.43.x.x`) — unroutable from the LAN. Trade-off: a future
+      LAN-only hostname that should point at `envoy-internal` (`.211`) needs its
+      own rewrite.
+    - rewrites `tunnel.oort.eu.org` / `external.oort.eu.org → 31.77.169.193`.
 3. **Nodes** — public resolvers (`1.1.1.1`, `1.0.0.1`), configured as
    `network.dns_servers` in `cluster.toml`. Nodes must not use AdGuard: see the
    explanation in [bootstrap.md](bootstrap.md#why-the-node-dns-servers-are-public-resolvers).
 
-`external-dns` publishes grey-cloud CNAMEs to `tunnel.oort.eu.org` for routes
-attached to `envoy-towonel`.
+`external-dns` runs with **`sources: [crd]`** in tunnel mode: public DNS is
+exactly what the towonel `DNSEndpoint` declares (grey-cloud CNAMEs to
+`tunnel.oort.eu.org`). Do not re-enable the `gateway-httproute` source — it
+published gateway status addresses, which are a private LAN IP for
+`envoy-external` and a ClusterIP for `envoy-towonel`, straight into public DNS.
 
 ## Public access: Towonel
 
