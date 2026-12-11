@@ -47,7 +47,7 @@ spec:
               # window in which a stranger could register the first admin is
               # closed here. To create the admin: set this to "true", render,
               # push, register at https://photos.oort.eu.org, set it back.
-              IMMICH_ALLOW_SETUP: "false"
+              IMMICH_ALLOW_SETUP: "true"
               # Only the gateways may set X-Forwarded-For; the pod CIDR is
               # where they live.
               IMMICH_TRUSTED_PROXIES: "10.42.0.0/16"
