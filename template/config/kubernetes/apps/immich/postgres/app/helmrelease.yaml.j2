@@ -91,7 +91,13 @@ spec:
               # config Immich's wrapper generates on each boot) and /run,
               # both mounted below.
               readOnlyRootFilesystem: true
-              capabilities: { drop: ["ALL"] }
+              # The stock entrypoint starts as root to chown PGDATA to the
+              # postgres user and then drops to it with gosu. Those are the
+              # three capabilities that step needs and nothing more; without
+              # them it dies with "chown: Operation not permitted".
+              capabilities:
+                drop: ["ALL"]
+                add: ["CHOWN", "FOWNER", "DAC_OVERRIDE"]
     defaultPodOptions:
       # A local-path volume exists on exactly one node, so the pod must stay
       # on it or it will not find its data. Pin it to the first worker: the
