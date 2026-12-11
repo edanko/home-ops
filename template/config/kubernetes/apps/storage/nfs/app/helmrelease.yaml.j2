@@ -1,0 +1,40 @@
+---
+# Shared storage from the Unraid NAS. A PVC becomes a directory under
+# /mnt/user/k8s/pvc-<uid>, reachable from either node.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: nfs
+spec:
+  chart:
+    spec:
+      chart: nfs-subdir-external-provisioner
+      sourceRef:
+        kind: HelmRepository
+        name: nfs-subdir-external-provisioner
+      version: 4.0.18
+  interval: 1h
+  values:
+    nfs:
+      server: 192.168.1.170
+      path: /mnt/user/k8s
+      mountOptions:
+        - nfsvers=4.1
+        - hard
+        - noatime
+    storageClass:
+      name: nfs
+      defaultClass: false
+      # Retain keeps data when a PVC is deleted; the Unraid share is the only
+      # copy and is not backed up by anything yet.
+      reclaimPolicy: Retain
+      archiveOnDelete: false
+    # The provisioner mounts NFS inside its own pod.
+    securityContext:
+      privileged: true
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        memory: 128Mi

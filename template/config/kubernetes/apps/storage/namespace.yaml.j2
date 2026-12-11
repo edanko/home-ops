@@ -1,0 +1,11 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: storage
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+  labels:
+    # Both provisioners start privileged helper pods (hostPath for local-path,
+    # mount for the NFS client), which baseline PodSecurity would reject.
+    pod-security.kubernetes.io/enforce: privileged
