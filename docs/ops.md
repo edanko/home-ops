@@ -60,12 +60,13 @@ volume fails with `1 have not enough space`.
 
 ### StorageClasses
 
-Two, from the `storage` namespace (`template/config/kubernetes/apps/storage/`):
+Three, from the `storage` namespace (`template/config/kubernetes/apps/storage/`):
 
-| Class                      | Backend                                                                    | Mode                                                    | Reclaim  | Use                                                   |
-| -------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------- | -------- | ----------------------------------------------------- |
-| `local-path` **(default)** | `/var/mnt/data/local-path` on the NVMe of whichever node schedules the pod | `WaitForFirstConsumer`, `RWO`                           | `Delete` | fast, node-local app data                             |
-| `nfs`                      | Unraid NAS `192.168.1.170:/mnt/user/k8s`                                   | `Immediate`, `RWO` (NFS is shared but the class is RWO) | `Retain` | data that should survive a node, shared between nodes |
+| Class                      | Backend                                                                    | Mode                          | Reclaim  | Use                                       |
+| -------------------------- | -------------------------------------------------------------------------- | ----------------------------- | -------- | ----------------------------------------- |
+| `local-path` **(default)** | `/var/mnt/data/local-path` on the NVMe of whichever node schedules the pod | `WaitForFirstConsumer`, `RWO` | `Delete` | fastest; node-local app data              |
+| `nfs-fast`                 | Unraid SSD pool: `192.168.1.170:/mnt/user/fast-share`                      | `Immediate`, `RWO`            | `Retain` | shared data where latency matters         |
+| `nfs`                      | Unraid array: `192.168.1.170:/mnt/user/k8s`                                | `Immediate`, `RWO`            | `Retain` | capacity, data that should survive a node |
 
 `local-path` deliberately does **not** use Talos' default
 `/opt/local-path-provisioner`: that path is an overlay backed by RAM, so data
@@ -82,6 +83,29 @@ Provisioners:
 | -------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `storage/local-path` | `rancher/local-path-provisioner:v0.0.30`       | helper pods run in `storage`, which is labelled `pod-security.kubernetes.io/enforce=privileged` |
 | `storage/nfs`        | chart `nfs-subdir-external-provisioner` 4.0.18 | mounts NFS inside its pod, so it runs privileged; `nfsvers=4.1`                                 |
+| `storage/nfs-fast`   | same chart, `fullnameOverride: nfs-fast`       | identical, pointed at the SSD share                                                             |
+
+### Adding another Unraid share as a class
+
+A PVC becomes `/mnt/user/<share>/<namespace>-<pvc>-<pv>` on the NAS. To expose a
+share the cluster does not have yet:
+
+1. On the tower, enable NFS in the share's config
+   (`/boot/config/shares/<share>.cfg`): `shareExportNFS="e"` and a **unique**
+   `shareExportNFSFsid` (in use: 100, 101, 104, 105, 106, 107).
+2. Unraid rebuilds `/etc/exports` at array start, **not** on
+   `/etc/rc.d/rc.nfsd restart`. For an immediate export, append the line the
+   other shares use and run `exportfs -ra`:
+
+    ```
+    "/mnt/user/<share>" -fsid=<id>,async,no_subtree_check *(rw,sec=sys,insecure,anongid=100,anonuid=99,all_squash)
+    ```
+
+3. Copy `template/config/kubernetes/apps/storage/nfs-fast/`, point `nfs.path`
+   and `storageClass.name` at the new share.
+
+The shares are exported `all_squash` to `nobody:users` and the directories are
+`0777`; the provisioner needs no UID mapping.
 
 Verify after changes:
 
@@ -89,7 +113,7 @@ Verify after changes:
 kubectl get sc
 kubectl get pods -n storage
 # a PVC on either class, then read the file back from the backend:
-#   local: on the node under /var/mnt/data/local-path/
+#   local-path: on the node under /var/mnt/data/local-path/
 #   nfs:   on the NAS under /mnt/user/k8s/
 ```
 

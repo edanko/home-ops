@@ -23,11 +23,11 @@ Ask for anything not given:
    so Renovate tracks it.
 3. **Port**, and whether it gets a **route**: public (`envoy-towonel` +
    `envoy-external`) or LAN-only (`envoy-internal`).
-4. **Persistence**: does it store state? Two StorageClasses exist:
-   `local-path` (default; NVMe on the scheduling node, `Delete`, fast but
-   node-local) and `nfs` (the Unraid share, `Retain`, shared). Use `nfs` when
-   the volume must survive a node or be shared; use `local-path` for
-   node-local caches/data. See `docs/ops.md#storageclasses`.
+4. **Persistence**: does it store state? Three StorageClasses:
+   `local-path` (default; NVMe on the scheduling node, `Delete`, node-local),
+   `nfs-fast` (Unraid SSD share) and `nfs` (Unraid array share), the last two
+   `Retain` and shared. Use an `nfs*` class when the volume must survive a
+   node or be shared. See `docs/ops.md#storageclasses`.
 5. **Secrets**: Bitwarden key names (see the `add-secret` skill).
 6. **Dependencies**: other Flux Kustomizations it needs (cross-namespace
    `dependsOn` requires `namespace:`).
