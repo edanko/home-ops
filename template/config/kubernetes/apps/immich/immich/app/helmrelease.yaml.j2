@@ -1,0 +1,186 @@
+---
+# Immich server, split into its two roles like the upstream chart does:
+# `api` serves HTTP, `microservices` runs the job queue (thumbnails,
+# transcoding, ML, metadata extraction). Both share one image, one config and
+# one media library; they talk through Postgres and Valkey.
+#
+# Storage layout (see docs/ops.md#storageclasses). Immich keeps originals,
+# thumbnails, encoded video, profile pictures and face crops under ONE root
+# (StorageCore.getBaseFolder = join(mediaLocation, folder)), so media cannot
+# be split across volumes:
+#   /data (= IMMICH_MEDIA_LOCATION) -> nfs: everything Immich writes. This is
+#               what grows without bound, so it lives on the big array share.
+#   database and the ML model cache are separate apps and sit on nfs-fast.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: immich
+spec:
+  chart:
+    kind: OCIRepository
+    spec:
+      url: oci://ghcr.io/bjw-s-labs/helm/app-template
+      ref:
+        tag: 5.3.0
+  interval: 1h
+  timeout: 15m
+  values:
+    controllers:
+      api:
+        annotations:
+          reloader.stakater.com/auto: "true"
+        containers:
+          app:
+            image: &img
+              repository: ghcr.io/immich-app/immich-server
+              # renovate: datasource=docker depName=ghcr.io/immich-app/immich-server
+              tag: v3.4.2
+            env: &env
+              TZ: Europe/Moscow
+              IMMICH_ENV: production
+              IMMICH_HOST: 0.0.0.0
+              IMMICH_PORT: &port 2283
+              IMMICH_MEDIA_LOCATION: /data
+              IMMICH_MACHINE_LEARNING_URL: http://machine-learning:3003
+              # POST /api/auth/admin-sign-up is public while no admin exists.
+              # The app is on the public tunnel from its first minute, so the
+              # window in which a stranger could register the first admin is
+              # closed here. To create the admin: set this to "true", render,
+              # push, register at https://photos.oort.eu.org, set it back.
+              IMMICH_ALLOW_SETUP: "false"
+              # Only the gateways may set X-Forwarded-For; the pod CIDR is
+              # where they live.
+              IMMICH_TRUSTED_PROXIES: "#{ kubernetes.pod_cidr }#"
+              DB_HOSTNAME: postgres
+              DB_PORT: 5432
+              DB_USERNAME:
+                valueFrom:
+                  secretKeyRef: &dbuser
+                    name: immich-secret
+                    key: DB_USERNAME
+              DB_PASSWORD:
+                valueFrom:
+                  secretKeyRef: &dbpass
+                    name: immich-secret
+                    key: DB_PASSWORD
+              DB_DATABASE_NAME:
+                valueFrom:
+                  secretKeyRef: &dbname
+                    name: immich-secret
+                    key: DB_DATABASE_NAME
+              REDIS_HOSTNAME: valkey
+              REDIS_PASSWORD:
+                valueFrom:
+                  secretKeyRef: &redispass
+                    name: immich-secret
+                    key: REDIS_PASSWORD
+            probes:
+              liveness: &probes
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /api/server/ping
+                    port: *port
+                  initialDelaySeconds: 0
+                  periodSeconds: 10
+                  timeoutSeconds: 1
+                  failureThreshold: 10
+              readiness: *probes
+              startup: *probes
+            resources:
+              requests:
+                cpu: 25m
+                memory: 256Mi
+              limits:
+                memory: 1Gi
+            securityContext: &sc
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
+      microservices:
+        annotations:
+          reloader.stakater.com/auto: "true"
+        containers:
+          app:
+            image: *img
+            env:
+              <<: *env
+              # The job worker does not listen on HTTP; it is fed by Valkey.
+              IMMICH_WORKERS_INCLUDE: microservices
+              IMMICH_MICROSERVICES_METRICS_PORT: 8082
+            probes:
+              liveness: &msprobes
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 8082
+                  initialDelaySeconds: 30
+                  periodSeconds: 10
+                  timeoutSeconds: 1
+                  failureThreshold: 10
+              readiness: *msprobes
+              startup: *msprobes
+            resources:
+              requests:
+                cpu: 100m
+                memory: 512Mi
+              limits:
+                memory: 3Gi
+            securityContext: *sc
+    defaultPodOptions:
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+    service:
+      api:
+        controller: api
+        ports:
+          http:
+            port: *port
+    route:
+      app:
+        hostnames:
+          - photos.${SECRET_DOMAIN}
+        parentRefs:
+          #% if 'towonel' in addons %#
+          # Public traffic arrives through the tunnel, whose gateway is
+          # envoy-towonel; LAN clients reach envoy-external directly.
+          - name: envoy-towonel
+            namespace: network
+            sectionName: https
+          #% endif %#
+          - name: envoy-#{ 'external' if gateways.external else 'internal' }#
+            namespace: network
+            sectionName: https
+    persistence:
+      library:
+        type: persistentVolumeClaim
+        storageClass: nfs
+        accessMode: ReadWriteOnce
+        size: 1Ti
+        advancedMounts:
+          api:
+            app:
+              - path: /data
+          microservices:
+            app:
+              - path: /data
+      # Immutable-ish scratch that the server would otherwise write inside
+      # its read-only image.
+      tmp:
+        type: emptyDir
+        advancedMounts:
+          api:
+            app:
+              - path: /tmp
+          microservices:
+            app:
+              - path: /tmp

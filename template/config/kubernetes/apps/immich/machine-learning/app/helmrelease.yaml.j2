@@ -1,0 +1,102 @@
+---
+# Immich machine learning (face recognition, CLIP search, OCR), on CPU.
+#
+# NOT the `-rknn` build, although orangepi-5 is an RK3588: that image's
+# librknnrt.so needs the legacy vendor `rknpu` driver (/dev/rknpu), while this
+# node's Talos kernel exposes the NPU through the upstream `rocket` driver as
+# /dev/accel/accel0. Probed on the node with the image's own runtime:
+#   E RKNN: failed to open rknpu module, need to insmod rknpu dirver!
+#   rknn_init -> -1
+# so the -rknn image would silently fall back to the CPU while looking
+# NPU-configured. See docs/ops.md#immich. Revisit when the node's kernel
+# ships rknpu (or a librknnrt that speaks rocket).
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: machine-learning
+spec:
+  chart:
+    kind: OCIRepository
+    spec:
+      url: oci://ghcr.io/bjw-s-labs/helm/app-template
+      ref:
+        tag: 5.3.0
+  interval: 1h
+  timeout: 15m
+  values:
+    controllers:
+      machine-learning:
+        strategy: RollingUpdate
+        annotations:
+          reloader.stakater.com/auto: "true"
+        containers:
+          app:
+            image:
+              repository: ghcr.io/immich-app/immich-machine-learning
+              # renovate: datasource=docker depName=ghcr.io/immich-app/immich-machine-learning
+              tag: v3.4.2
+            env:
+              TZ: Europe/Moscow
+              # Immich recommends keeping this short for Kubernetes (see
+              # immich-app/immich#12064).
+              MACHINE_LEARNING_HTTP_KEEPALIVE_TIMEOUT_S: "0"
+              # Cache models on the SSD share so a pod restart does not
+              # re-download ~1 GB per model.
+              MPLCONFIGDIR: /cache/matplotlib
+              TRANSFORMERS_CACHE: /cache
+            probes:
+              liveness: &probes
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /ping
+                    port: &port 3003
+                  initialDelaySeconds: 0
+                  periodSeconds: 10
+                  timeoutSeconds: 1
+                  failureThreshold: 10
+              readiness: *probes
+              startup: *probes
+            resources:
+              requests:
+                cpu: 100m
+                memory: 512Mi
+              limits:
+                memory: 4Gi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
+    defaultPodOptions:
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+    service:
+      app:
+        controller: machine-learning
+        ports:
+          http:
+            port: *port
+    persistence:
+      cache:
+        type: persistentVolumeClaim
+        storageClass: nfs-fast
+        accessMode: ReadWriteOnce
+        size: 20Gi
+        advancedMounts:
+          machine-learning:
+            app:
+              - path: /cache
+      tmp:
+        type: emptyDir
+        advancedMounts:
+          machine-learning:
+            app:
+              - path: /tmp

@@ -1,0 +1,21 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: machine-learning
+spec:
+  interval: 1h
+  patches: []
+  path: ./kubernetes/apps/immich/machine-learning/app
+  postBuild:
+    substituteFrom:
+      - name: cluster-secrets
+        kind: Secret
+  prune: true
+  sourceRef:
+    kind: ExternalArtifact
+    name: machine-learning
+  targetNamespace: immich
+  dependsOn:
+    - name: valkey
+      namespace: immich

@@ -1,0 +1,115 @@
+---
+# Immich Power Tools: a web UI for bulk people/album management and library
+# analytics. It talks to Immich through its API and reads the Postgres
+# database directly, so it lives in the same namespace and gets the DB
+# credentials.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: power-tools
+spec:
+  chart:
+    kind: OCIRepository
+    spec:
+      url: oci://ghcr.io/bjw-s-labs/helm/app-template
+      ref:
+        tag: 5.3.0
+  interval: 1h
+  values:
+    controllers:
+      power-tools:
+        annotations:
+          reloader.stakater.com/auto: "true"
+        containers:
+          app:
+            image:
+              repository: ghcr.io/immich-power-tools/immich-power-tools
+              # renovate: datasource=docker depName=ghcr.io/immich-power-tools/immich-power-tools
+              tag: v0.26.0
+            env:
+              TZ: Europe/Moscow
+              IMMICH_URL: http://immich:2283
+              # How the browser reaches Immich: links in the UI point here.
+              EXTERNAL_IMMICH_URL: https://photos.${SECRET_DOMAIN}
+              DB_HOST: postgres
+              DB_PORT: "5432"
+              IMMICH_API_KEY:
+                valueFrom:
+                  secretKeyRef:
+                    name: power-tools-secret
+                    key: IMMICH_API_KEY
+              DB_USERNAME:
+                valueFrom:
+                  secretKeyRef:
+                    name: power-tools-secret
+                    key: DB_USERNAME
+              DB_PASSWORD:
+                valueFrom:
+                  secretKeyRef:
+                    name: power-tools-secret
+                    key: DB_PASSWORD
+              DB_DATABASE_NAME:
+                valueFrom:
+                  secretKeyRef:
+                    name: power-tools-secret
+                    key: DB_DATABASE_NAME
+            probes:
+              liveness: &probes
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /api/health
+                    port: &port 3000
+                  initialDelaySeconds: 0
+                  periodSeconds: 10
+                  timeoutSeconds: 1
+                  failureThreshold: 10
+              readiness: *probes
+            resources:
+              requests:
+                cpu: 10m
+                memory: 128Mi
+              limits:
+                memory: 512Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
+    defaultPodOptions:
+      enableServiceLinks: false
+      # The image runs as its own `nextjs` user, uid/gid 1001.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+    service:
+      app:
+        controller: power-tools
+        ports:
+          http:
+            port: *port
+    # LAN only: it has direct database access and its own login, so it stays
+    # off the public tunnel.
+    route:
+      app:
+        hostnames:
+          - power-tools.${SECRET_DOMAIN}
+        parentRefs:
+          - name: envoy-external
+            namespace: network
+            sectionName: https
+    persistence:
+      data:
+        type: persistentVolumeClaim
+        storageClass: nfs-fast
+        accessMode: ReadWriteOnce
+        size: 5Gi
+        advancedMounts:
+          power-tools:
+            app:
+              - path: /app/data

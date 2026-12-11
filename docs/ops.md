@@ -242,7 +242,8 @@ already pulled is not downloaded again.
 - Only one secret stays in Git: the machine-account access token
   (`kubernetes/apps/external-secrets/bitwarden-store/app/access-token.sops.yaml`).
 - Bitwarden key names are project-wide unique. Current keys:
-  `CLOUDFLARE_API_TOKEN`, `TOWONEL_INVITE_TOKEN`.
+  `CLOUDFLARE_API_TOKEN`, `TOWONEL_INVITE_TOKEN`, and the six `IMMICH_*` keys
+  listed under [Immich](#immich).
 - Self-hosting Bitwarden later only changes `api_url`, `identity_url` and the
   IDs; every `ExternalSecret` keeps the store name.
 
@@ -255,6 +256,126 @@ Add a secret:
 # 3. render, commit, push; ESO syncs within refreshInterval (1h) or on demand:
 kubectl -n <ns> annotate externalsecret <name> force-sync=$(date +%s) --overwrite
 ```
+
+## Immich
+
+Photos and videos, at `photos.oort.eu.org`. Six apps in the `immich`
+namespace, each its own Flux Kustomization under
+`template/config/kubernetes/apps/immich/`:
+
+| App                | Image                                               | Role                                                |
+| ------------------ | --------------------------------------------------- | --------------------------------------------------- |
+| `postgres`         | `ghcr.io/immich-app/postgres:14-vectorchord…`       | the database (asset index, users, CLIP vectors)     |
+| `valkey`           | `docker.io/valkey/valkey:9`                         | job queue and cache; emptyDir, nothing to keep      |
+| `immich`           | `ghcr.io/immich-app/immich-server:v3.4.2`           | `api` (HTTP) and `microservices` (jobs) controllers |
+| `machine-learning` | `ghcr.io/immich-app/immich-machine-learning:v3.4.2` | faces, smart search, OCR — **CPU** (see below)      |
+| `power-tools`      | `ghcr.io/immich-power-tools/immich-power-tools`     | bulk people/album tools; reads Postgres directly    |
+| `pet-tagger`       | `ghcr.io/tedornitier/immich-pet-tagger`             | tags pets as people; **UI has no login**            |
+
+### Storage: where the data lives
+
+| Volume                              | Class      | Why                                                             |
+| ----------------------------------- | ---------- | --------------------------------------------------------------- |
+| Immich `/data` (media)              | `nfs`      | originals **and** thumbnails/encoded video; grows without bound |
+| Postgres `/var/lib/postgresql/data` | `nfs-fast` | the database — small, latency-sensitive, must be fast           |
+| ML `/cache`, tool data              | `nfs-fast` | model caches; re-downloadable, but slow to                      |
+
+Immich keeps originals, thumbnails, encoded video, profile pictures and face
+crops under **one** root (`StorageCore.getBaseFolder` = `join(mediaLocation,
+folder)`), and checks paths with `startsWith(mediaLocation)`. So media cannot
+be split into "originals here, thumbs there": `/data` is one volume. Only the
+database and the model caches go to the SSD share.
+
+Both `api` and `microservices` mount the same media volume; NFS serves both
+pods across nodes, which the RWO claim permits here because the client is the
+kernel NFS mount, not a block device.
+
+### Machine learning runs on the CPU, not the NPU
+
+`orangepi-5` is an RK3588 with a 6 TOPS NPU, and Immich ships a
+`-rknn` image for it. It is **not** used, because the two do not meet on this
+node:
+
+- The Talos `rockchip-rknn` extension installs the **upstream `rocket`**
+  driver, which binds the three NPU cores and exposes them as
+  `/dev/accel/accel0` (Linux accel framework).
+- Immich's bundled `librknnrt.so` wants the **legacy vendor `rknpu`**
+  driver: `/dev/rknpu` or an rknpu node under `/dev/dri`.
+
+Verified on the node with the image's own runtime:
+
+```text
+E RKNN: failed to open rknpu module, need to insmod rknpu dirver!
+E RKNN: failed to open rknn device!
+rknn_init -> -1
+```
+
+The only DRM device is the Mali GPU (`panthor`), and
+`extensions.talos.dev/rockchip-rknn` being set does **not** mean the NPU is
+usable by this runtime. With the `-rknn` image ML would silently run on the
+CPU while looking NPU-configured, so the plain image is used instead, and the
+pod is not pinned to the Orange Pi.
+
+To actually use the NPU, the node needs either the vendor `rknpu` kernel
+module (a kernel/extension change, not an app change) or a `librknnrt` build
+that speaks `rocket`. Also note `procMount: Unmasked` — which that image
+otherwise needs to read `/proc/device-tree/compatible` — cannot be combined
+with a `hostPath` on this kernel (`MOUNT_ATTR_IDMAP: invalid argument`), so a
+non-privileged NPU pod is not available either way.
+
+### Secrets
+
+Six Bitwarden keys: `IMMICH_DB_PASSWORD`, `IMMICH_DB_USERNAME`,
+`IMMICH_DB_DATABASE_NAME`, `IMMICH_REDIS_PASSWORD`,
+`IMMICH_POWER_TOOLS_API_KEY`, `IMMICH_PET_TAGGER_API_KEY`. The two API keys
+are created **in Immich** (Account Settings → API Keys) after the first login,
+so the stack comes up in two steps: deploy, log in, create the keys in
+Bitwarden, and the `power-tools` and `pet-tagger` pods pick them up on the
+next sync (or `force-sync`).
+
+### Exposing it to the internet
+
+`photos.oort.eu.org` is on both `envoy-towonel` (public) and `envoy-external`
+(LAN), so the mobile apps work from anywhere with no VPN. There is no Cloudflare
+proxy in front of it — by design, since proxying breaks Towonel's SNI
+passthrough — which also means no Cloudflare WAF or body-size limit. What that
+implies, and what was done about it:
+
+- **Transport is TLS with a public Let's Encrypt certificate**, terminated in
+  the cluster; the VPS never sees plaintext. Never expose port 2283 plain.
+- **Client IPs are real.** The tunnel sends PROXY v2 and `IMMICH_TRUSTED_PROXIES`
+  is set to the pod CIDR, so Immich trusts `X-Forwarded-For` from the gateways
+  only and logs the caller's address rather than the gateway's.
+- **Large uploads work.** The gateway sets `requestTimeout: 0s` and no
+  `requestBuffer`, so video uploads stream instead of being cut at 60 s or
+  capped at a proxy's body limit (the usual 413 with a CDN in front).
+- **The attack surface is Immich itself.** It is under active development and
+  its recent advisories are a fair sample of the risk an internet-exposed photo
+  library carries: a pre-auth RCE through image processing
+  ([CVE-2026-105764](https://nvd.nist.gov/vuln/detail/CVE-2026-105764)), an
+  [authentication bypass](https://github.com/advisories/ghsa-824j-mqpc-h7v9)
+  and a [one-click account takeover via
+  XSS](https://github.com/immich-app/immich/security/advisories/GHSA-8244-8vpr-vp9c).
+  Keep it updated: Renovate tracks the image tags.
+- **The first-admin window is closed.** `POST /api/auth/admin-sign-up` is
+  public while no admin exists (`isSetupAvailable` = `IMMICH_ALLOW_SETUP` and
+  no admin). Since the app is reachable from the internet in its first minute,
+  anyone could otherwise register the owner's account. The HelmRelease sets
+  `IMMICH_ALLOW_SETUP: "false"`. To create the admin: set it to `"true"`,
+  render, push, register at `https://photos.oort.eu.org`, then set it back.
+  There is no general public sign-up: every later user is created by an admin
+  (`AdminUserCreate` permission).
+- **No proxy-level login wall.** The mobile app authenticates against the API
+  itself, so Cloudflare Access or basic auth in front of the whole site breaks
+  it. The protections have to be Immich's own: 2FA on the account, long API
+  keys, and rate limiting. Still worth adding, not done yet: an Envoy
+  `SecurityPolicy` rate-limiting `/api/auth/login`, or CrowdSec/fail2ban in
+  front. Geo/IP allowlisting on `envoy-towonel` for this one route is another
+  option if the phone's address ranges are stable enough.
+- **`power-tools` and `pet-tagger` are LAN-only.** Both hold an API key,
+  `power-tools` also reaches Postgres directly, and `pet-tagger`'s UI has no
+  authentication at all. They are on `envoy-external` only and must stay off
+  the public tunnel.
 
 ## Puppet-free node management
 

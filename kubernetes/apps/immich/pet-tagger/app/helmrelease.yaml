@@ -1,0 +1,103 @@
+---
+# immich-pet-tagger: tags pets as Immich "people" using CLIP embeddings of a
+# few reference photos. Runs entirely on CPU (arm64 works out of the box) and
+# downloads its models on first use, so /data persists on the SSD share.
+#
+# Its UI has NO authentication. It is LAN-only and never routed through the
+# public tunnel.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: pet-tagger
+spec:
+  chart:
+    kind: OCIRepository
+    spec:
+      url: oci://ghcr.io/bjw-s-labs/helm/app-template
+      ref:
+        tag: 5.3.0
+  interval: 1h
+  values:
+    controllers:
+      pet-tagger:
+        annotations:
+          reloader.stakater.com/auto: "true"
+        containers:
+          app:
+            image:
+              repository: ghcr.io/tedornitier/immich-pet-tagger
+              # renovate: datasource=docker depName=ghcr.io/tedornitier/immich-pet-tagger
+              tag: v1.11.0-cpu
+            env:
+              TZ: Europe/Moscow
+              IMMICH_URL: http://immich:2283
+              IMMICH_EXTERNAL_URL: https://photos.${SECRET_DOMAIN}
+              TAG_NAME: immich-pet-tagger
+              IMMICH_API_KEY:
+                valueFrom:
+                  secretKeyRef:
+                    name: pet-tagger-secret
+                    key: IMMICH_API_KEY
+            probes:
+              liveness: &probes
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /
+                    port: &port 8000
+                  initialDelaySeconds: 0
+                  periodSeconds: 10
+                  timeoutSeconds: 1
+                  failureThreshold: 10
+              readiness: *probes
+            resources:
+              requests:
+                cpu: 10m
+                memory: 256Mi
+              limits:
+                memory: 2Gi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
+    defaultPodOptions:
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+    service:
+      app:
+        controller: pet-tagger
+        ports:
+          http:
+            port: *port
+    route:
+      app:
+        hostnames:
+          - pet-tagger.${SECRET_DOMAIN}
+        parentRefs:
+          - name: envoy-external
+            namespace: network
+            sectionName: https
+    persistence:
+      data:
+        type: persistentVolumeClaim
+        storageClass: nfs-fast
+        accessMode: ReadWriteOnce
+        size: 5Gi
+        advancedMounts:
+          pet-tagger:
+            app:
+              - path: /data
+      model-cache:
+        type: emptyDir
+        advancedMounts:
+          pet-tagger:
+            app:
+              - path: /root/.cache
