@@ -22,6 +22,20 @@ configuration rendered from `cluster.toml`.
     shellcheck, sops, mise lock) run too; run them via `mise exec -- git commit`
     so their tools are on PATH.
 
+## Skills
+
+Step-by-step procedures live in `.agents/skills/` (harness-agnostic
+`SKILL.md` files). Load the matching one before doing the work:
+
+| Skill               | Use when                                                  |
+| ------------------- | --------------------------------------------------------- |
+| `add-app`           | deploying a new application                               |
+| `create-addon`      | a feature that needs its own namespace/CRDs/global pieces |
+| `add-secret`        | an app needs a credential from Bitwarden                  |
+| `expose-public-app` | making an app reachable from the internet                 |
+| `add-node`          | joining another board                                     |
+| `update-q6a-image`  | any OS change on `dragon-q6a`                             |
+
 ## Adding an application
 
 - Look up how other clusters deploy it before writing manifests:
