@@ -125,11 +125,8 @@ spec:
         - refused-stream
         - reset-before-request
   targetSelectors:
-    # envoy-towonel expects PROXY protocol and has its own policy.
     - group: gateway.networking.k8s.io
       kind: Gateway
-      matchExpressions:
-        - { key: network, operator: NotIn, values: [towonel] }
   tcpKeepalive: {}
   timeout:
     http:
@@ -148,8 +145,12 @@ spec:
     onInvalidMessage: TerminateStream
   http3: {}
   targetSelectors:
+    # envoy-towonel requires PROXY protocol and carries its own policy; the
+    # cluster-wide policy would otherwise attach to it and win.
     - group: gateway.networking.k8s.io
       kind: Gateway
+      matchExpressions:
+        - { key: network, operator: NotIn, values: [towonel] }
   tcpKeepalive: {}
   tls:
     minVersion: "1.2"
