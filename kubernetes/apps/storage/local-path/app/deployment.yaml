@@ -2,20 +2,20 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: local-path-provisioner
+  name: local-path-provisioner-service-account
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: local-path-provisioner
+      app.kubernetes.io/name: local-path-provisioner-service-account
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: local-path-provisioner
+        app.kubernetes.io/name: local-path-provisioner-service-account
     spec:
       serviceAccountName: local-path-provisioner
       containers:
-        - name: local-path-provisioner
+        - name: local-path-provisioner-service-account
           # renovate: datasource=docker depName=rancher/local-path-provisioner
           image: rancher/local-path-provisioner:v0.0.30
           imagePullPolicy: IfNotPresent
