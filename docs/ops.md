@@ -15,6 +15,7 @@ Day-2 guide for this cluster. For how it was built, see
 | DNS                | Cloudflare (public, grey cloud) · AdGuard (LAN) · k8s-gateway                   |
 | Secrets            | External Secrets Operator 0.20.4 + Bitwarden Secrets Manager                    |
 | GitOps             | Flux (flux-operator 0.64.0) from `github.com/edanko/home-ops`                   |
+| Git trigger        | GitHub push webhook → `flux-webhook.oort.eu.org` (no polling wait)              |
 | Public path        | Towonel tunnel via the `edge-spb` VPS                                           |
 
 Addresses: API VIP `.210`, `envoy-internal` `.211`, `envoy-external` `.212`,
@@ -206,6 +207,31 @@ internet ──▶ edge-spb / 31.77.169.193  (tunnel.oort.eu.org)
 > Cloudflare's WAF/bot protection is **not** in the path for tunnelled
 > hostnames any more. Add Coraza or similar in Envoy if that is needed.
 
+## Image distribution: Spegel
+
+Enabled via `[addons.spegel]` (`kube-system/spegel`, chart 0.8.2). Both nodes
+serve their containerd content to each other over libp2p, so an image one node
+already pulled is not downloaded again.
+
+- Peers find each other through the headless Service
+  `spegel-bootstrap.kube-system.svc.cluster.local`; the first few bootstrap
+  attempts log `failed to run bootstrap` until a peer appears, which is normal.
+- Spegel **rewrites containerd's registry drop-in**: it points
+  `/etc/cri/conf.d/hosts/_default/hosts.toml` at its own endpoint on that node
+  (`http://<node-ip>:30020`) and moves the previous contents to
+  `/etc/cri/conf.d/hosts/_backup/`. Anything configured there before (e.g. a
+  mirror for the local registry on `192.168.1.217:5005`) ends up in `_backup`
+  and is no longer active.
+- Check it is working:
+
+    ```sh
+    kubectl -n kube-system get pods -l app.kubernetes.io/name=spegel
+    kubectl -n kube-system port-forward svc/spegel 9090:9090 &
+    curl -s localhost:9090/metrics | grep spegel_advertised_keys
+    ```
+
+    A growing `spegel_advertised_keys` means content is being shared.
+
 ## Secrets
 
 - `ClusterSecretStore/bitwarden` is bound to one organization and project
@@ -364,6 +390,71 @@ recurs.
 If the SD route is ever needed again: keep the card in as the system disk and
 add `/var/local-path` as the node's `local-path` path in the `nodePathMap`
 (`/var/mnt/data` does not exist there).
+
+## Tidy up, and resetting the cluster
+
+### Should you run `mise run //template:tidy`?
+
+**Not yet.** The task archives `template/` and **removes `cluster.toml`**:
+after it runs nothing is rendered again and the repo becomes hand-maintained
+YAML. That is the right end state for a cluster you no longer regenerate — but
+this repo still adds apps and add-ons through `cluster.toml`.
+
+Before running it:
+
+- enable every add-on you will ever want (`template/addons/*`), because the
+  template renders nothing afterwards;
+- accept that `mise run configure` and the render tests stop being meaningful;
+- accept that a later add-on has to be copied into `kubernetes/` by hand.
+
+What it buys: less clutter, and no duplicate-registry warnings from Renovate.
+It is recoverable from Git history, but only by restoring `template/` and
+`cluster.toml` and re-rendering.
+
+### Reset a single node
+
+```sh
+mise run //talos:reset-node orangepi-5      # graceful: cordon, drain, leave etcd
+```
+
+`topf reset --full=false` wipes **STATE and EPHEMERAL** from the install disk
+and reboots into maintenance mode; the image, kernel and `/var/mnt/data` (user
+volumes) survive. Then re-apply the node's config:
+
+```sh
+talosctl apply-config --insecure --nodes 192.168.1.208 --file talos/rendered/orangepi-5.yaml
+```
+
+To wipe application data as well, add `u-data`:
+`talosctl reset --system-labels-to-wipe STATE,EPHEMERAL,u-data`.
+
+### Reset the whole cluster
+
+```sh
+mise run //talos:reset      # graceful=false: every node to maintenance mode
+```
+
+Then rebuild:
+
+```sh
+talosctl apply-config --insecure --nodes 192.168.1.206 --file talos/rendered/dragon-q6a.yaml
+talosctl bootstrap --nodes 192.168.1.206
+talosctl kubeconfig ./kubeconfig --force --nodes 192.168.1.206
+mise run //bootstrap:apps   # Cilium, CoreDNS, cert-manager, Flux
+```
+
+Flux then reconciles everything from Git. Note:
+
+- **`age.key` must still exist**, or no sops-encrypted file (including
+  `talos/secrets.sops.yaml`, i.e. the cluster PKI and etcd identity) can be read.
+- Reusing the same PKI keeps certificates and node identities valid; a fresh
+  PKI needs `mise run //bootstrap:talos-secret` and new certificates.
+- **Do not run `mise run //bootstrap:talos` for the Q6A** — it drives the
+  installer, which that board cannot use (see [bootstrap.md](bootstrap.md)).
+  Apply its config directly and bootstrap etcd by hand.
+- Resetting the only control-plane node destroys cluster state; what is in Git
+  comes back, pod-local data and `local-path` volumes do not.
+- `nfs` / `nfs-fast` volumes live on the NAS and survive any node reset.
 
 ## Backups
 
