@@ -62,12 +62,8 @@ data:
     {
       "nodePathMap": [
         {
-          "node": "dragon-q6a",
-          "paths": ["/var/mnt/data/local-path"]
-        },
-        {
           "node": "DEFAULT_PATH_FOR_NON_LISTED_NODES",
-          "paths": ["/var/local-path"]
+          "paths": ["/var/mnt/data/local-path"]
         }
       ]
     }
