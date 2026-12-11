@@ -1,0 +1,38 @@
+---
+# SSD pool on the Unraid NAS (share `fast-share`, cache pool `fast`).
+# Second NFS class: pick `nfs` for capacity, `nfs-fast` for speed.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: nfs-fast
+spec:
+  chart:
+    spec:
+      chart: nfs-subdir-external-provisioner
+      sourceRef:
+        kind: HelmRepository
+        name: nfs-subdir-external-provisioner-fast
+      version: 4.0.18
+  interval: 1h
+  values:
+    fullnameOverride: nfs-fast
+    nfs:
+      server: 192.168.1.170
+      path: /mnt/user/fast-share
+      mountOptions:
+        - nfsvers=4.1
+        - hard
+        - noatime
+    storageClass:
+      name: nfs-fast
+      defaultClass: false
+      reclaimPolicy: Retain
+      archiveOnDelete: false
+    securityContext:
+      privileged: true
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        memory: 128Mi

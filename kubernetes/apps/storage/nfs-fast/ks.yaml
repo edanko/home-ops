@@ -1,0 +1,14 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: nfs-fast
+spec:
+  interval: 1h
+  patches: []
+  path: ./kubernetes/apps/storage/nfs-fast/app
+  prune: true
+  sourceRef:
+    kind: ExternalArtifact
+    name: nfs-fast
+  targetNamespace: storage
