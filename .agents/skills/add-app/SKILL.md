@@ -32,7 +32,45 @@ Ask for anything not given:
 6. **Dependencies**: other Flux Kustomizations it needs (cross-namespace
    `dependsOn` requires `namespace:`).
 
-## Step 2 — files
+## Step 2 — find real examples (kubesearch.dev)
+
+Before writing manifests, look at how other clusters deploy the same app:
+[kubesearch.dev](https://kubesearch.dev) indexes Flux `HelmRelease`s from ~300
+public home-ops repos. Do not guess an image tag, port or env var when a real
+one is one command away.
+
+```sh
+python3 .agents/skills/add-app/scripts/kubesearch.py <app>   # YAML URLs
+python3 .agents/skills/add-app/scripts/kubesearch.py <app> --list   # slugs only
+```
+
+It prints links to the actual `helmrelease.yaml` across several repos. Read two
+or three (swap `/blob/` for `raw.githubusercontent.com`, or open the URL), and
+take from them:
+
+- the **image repository and tag** (then pin the newest real release and add the
+  `# renovate:` comment);
+- the **container port**, and the env vars/probes the app actually needs;
+- the **volume layout** for stateful apps — which paths hold data;
+- whether the app needs a companion chart (operator, CRDs, database).
+
+Then adapt, do not copy. Those repos have their own conventions; **this** repo:
+
+- renders everything from `cluster.toml` — manifests live in `template/`, never
+  in the rendered `kubernetes/` tree;
+- attaches public routes to **both** `envoy-towonel` and `envoy-external`,
+  and gets secrets from Bitwarden (`add-secret` skill), not 1Password or
+  plain Secrets;
+- has no `kopiur`/backup component, so drop any backup scaffolding you see.
+
+If the site is slow or blocked, export `HTTPS_PROXY`/`HTTP_PROXY` first — the
+script honours both.
+
+If kubesearch has no entry, read the chart's own `values.yaml`/README and say
+in your summary that the config came from upstream docs rather than a working
+example.
+
+## Step 3 — files
 
 Reference implementations in this repo:
 
@@ -123,7 +161,7 @@ Add the app to the namespace's `kustomization.yaml.j2` `resources:` list, e.g.
 (Add-on-provided apps are listed automatically through `addon_apps` — do not
 add those by hand.)
 
-## Step 3 — verify and commit
+## Step 4 — verify and commit
 
 ```sh
 mise run configure        # renders, kubeconform, talosctl validate

@@ -38,8 +38,8 @@ Step-by-step procedures live in `.agents/skills/` (harness-agnostic
 
 ## Adding an application
 
-- Look up how other clusters deploy it before writing manifests:
-  <https://kubesearch.dev> (Flux HelmReleases across public home-ops repos).
+- Look up how other clusters deploy it first — `add-app` step 2, using the
+  kubesearch.dev helper. Never invent an image tag, port or env var.
 - Put the app under `kubernetes/apps/<namespace>/<app>/` **in the template**
   (`template/config/kubernetes/apps/...` or a new add-on under
   `template/addons/`), with `ks.yaml.j2`, `app/kustomization.yaml.j2`,
