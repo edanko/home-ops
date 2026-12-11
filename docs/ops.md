@@ -29,6 +29,19 @@ services, so the stock installer aborts while writing boot variables:
 - To install initially, flash the image from the porting repo and let the
   node boot into maintenance mode before `mise run //bootstrap:talos`.
 
+### Kernel modules and BTF (why efi_pstore is blacklisted)
+
+The Q6A runs our own kernel but Talos' initramfs, whose modules are Sidero's
+build. Module BTF type IDs refer to Sidero's vmlinux, so Cilium's CO-RE
+relocation fails on the first module that exposes BTF (`efi_pstore`:
+"offset ... is not the beginning of a string") and the datapath never loads —
+the node stays Ready-less and pods hang in ContainerCreating.
+
+The fix is to not load that module: every boot entry carries
+`module_blacklist=efi_pstore` (source: `config/esp/entries/*.conf` in the
+porting repo; the installed ESP on the NVMe was patched in place, next to a
+`talos.conf.bak`). Keep it if you rebuild the image.
+
 ## Public access: Towonel
 
 ```text
