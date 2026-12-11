@@ -174,6 +174,10 @@ internet ──▶ edge-spb / 31.77.169.193  (tunnel.oort.eu.org)
                   app HTTPRoute
 ```
 
+- The hub answers **:80** with a permanent redirect to HTTPS. Browsers and
+  mobile clients try `http://` first when the scheme is omitted, and a refused
+  connection reads as "site can't be reached" even though `:443` is fine. Do
+  not close that port again.
 - TLS terminates in the cluster with a Let's Encrypt certificate issued by
   `cert-manager` (Cloudflare DNS-01). The VPS never sees plaintext.
 - The agent's SNI list comes from `[addons.towonel].hostnames` in
