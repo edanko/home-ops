@@ -313,6 +313,18 @@ As built (2026-12-11):
   volume at `/var/mnt/data`. Its SSD has logged media errors — see the warning
   below before trusting it with data.
 
+### After reflashing a node: expect a wedged containerd
+
+A freshly flashed node has an empty EPHEMERAL, so every image is pulled again.
+On `orangepi-5` this repeatedly stalled: pods sat in `Init:0/5` for 10+ minutes,
+`talosctl image ls` showed no images, stale replicas hung in `Terminating` and
+`Error`, and deleting pods did not help. A **reboot fixed it immediately** —
+Cilium pulled and started within ~90 s. If a node is NotReady with pods stuck
+before their init containers run, reboot it instead of debugging the pull.
+
+Do not add a proxy to the machine config for this: it was tried and the pull
+only completed after the reboot, so it was the wedge, not the network.
+
 ### How the OPi was moved to NVMe (and a drive-health warning)
 
 The board's factory image boots as rockchip **U-Boot → GRUB**, with
@@ -331,7 +343,14 @@ sha256 verified afterwards. On the next boot Talos came up in maintenance with
 `SystemDisk: nvme0n1`, and applying the worker config created EPHEMERAL
 (40 GiB cap) and the 82 GiB data volume.
 
-**Warning: that NVMe is not healthy.** Under the install it logged
+**Hardware note (updated after the second flash).** The drive's first install
+logged `frozen state error detected` and `I/O Error (sct 0x3 / sc 0x71)`, and one
+warm reboot lost it entirely (`error -ENODEV: probe failed`). After the user
+cleaned the SSD's contacts, a full reflash wrote at **310 MB/s** (previously
+22 MB/s), the 2.2 GB read-back matched, and **zero** NVMe errors were logged.
+That points at a contact problem rather than dying flash, but keep an eye on it.
+
+**Warning, for the record:** Under the install it logged
 `nvme nvme0: frozen state error detected, reset controller` and
 `nvme0n1: I/O Cmd(0x2) ... I/O Error (sct 0x3 / sc 0x71)` — media/data
 integrity errors, unrecovered reads — and XFS shut EPHEMERAL down until the
