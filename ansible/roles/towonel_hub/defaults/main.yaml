@@ -11,8 +11,11 @@ towonel_hub_edge_advertised_addresses: "{{ towonel_hub_domain }}:443"
 towonel_hub_internal_port: 8443
 towonel_hub_caddy_tls_port: 18443
 
-# A previous installation to wipe on first run (container, volume, images).
-towonel_hub_stale_state: true
+# Remove a previous installation (container, volume, images) before
+# installing. Off by default: it deletes the hub's keys and database. Set it
+# for a from-scratch rebuild only, e.g.
+#   -e towonel_hub_stale_state=true
+towonel_hub_stale_state: false
 
 towonel_hub_data_dir: "/var/lib/docker/volumes/{{ towonel_hub_volume }}/_data"
 towonel_hub_caddyfile_path: /etc/towonel/Caddyfile

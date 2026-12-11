@@ -20,8 +20,9 @@ keep the data volume.
 1. Create the invite (prints the token once):
 
     ```sh
-    ssh edge-spb sudo docker exec towonel towonel invite create \
-      --name home-ops --hostnames 'oort.eu.org,*.oort.eu.org,external.oort.eu.org'
+    ssh edge-spb sudo docker exec -e TOWONEL_HUB_OPERATOR_API_KEY_PATH=/data/operator.key towonel \
+      towonel invite create --name home-ops \
+      --hostnames 'oort.eu.org,*.oort.eu.org,external.oort.eu.org'
     ```
 
 2. Store the token in Bitwarden Secrets Manager as `TOWONEL_INVITE_TOKEN`.
