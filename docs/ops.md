@@ -485,6 +485,33 @@ Flux then reconciles everything from Git. Note:
   comes back, pod-local data and `local-path` volumes do not.
 - `nfs` / `nfs-fast` volumes live on the NAS and survive any node reset.
 
+## Keeping secrets out of Git
+
+The repository is **public**, so anything committed is published immediately.
+
+What is protected and how:
+
+| Layer                | Covers                                                                                                                                                                                                                 |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.gitignore`         | `cluster.toml`, `kubeconfig*`, `talos/rendered/`, `.private/`, `flux-webhook-token.txt`                                                                                                                                |
+| sops + `age.key`     | every `*.sops.yaml`; `check-sops` rejects one that has metadata but no encrypted values                                                                                                                                |
+| `check-secrets` hook | any staged file outside sops: age/PEM private keys, `tt_inv_2_*` invites, Bitwarden machine tokens, long values assigned to `password`/`token`/`secret`/`api_key`, and the sensitive paths above even when force-added |
+| GitHub               | secret scanning and push protection are enabled on the repository                                                                                                                                                      |
+| Bitwarden            | application secrets never exist as files; pods get them through `ExternalSecret`                                                                                                                                       |
+
+Rules that follow from this:
+
+- A new secret goes to Bitwarden, not into a value in Git (`add-secret` skill).
+- Only the machine-account access token, the PKI bundle and the Flux instance
+  secret are sops-encrypted in Git — and `age.key` is **never** in Git.
+- If `check-secrets` fires on a false positive, make the value look like a
+  placeholder (`${VAR}`, `<value>`) rather than weakening the pattern.
+
+What the public repo _does_ disclose: internal addresses, MAC addresses, the
+VPS address, the domain and the tunnel design. That is normal for a public
+home-ops repo and none of it is a credential — but do not add anything that
+would let a reader authenticate.
+
 ## Backups
 
 | What                      | Where                                        | Why                                                    |
