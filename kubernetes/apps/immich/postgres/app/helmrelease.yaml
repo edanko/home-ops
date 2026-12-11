@@ -1,7 +1,27 @@
 ---
-# Immich's database. It holds the asset index, users, albums and the CLIP
-# embedding vectors, so it must be fast and must survive any node: the data
-# lives on the `nfs-fast` (Unraid SSD) class, not on node-local storage.
+# Immich's database: the asset index, users, albums and the CLIP embedding
+# vectors.
+#
+# It is on `local-path` (node NVMe), NOT on `nfs-fast`, although the NAS SSD
+# share would be the natural home for data that must survive a node. Immich's
+# postgres image checks the filesystem type of PGDATA and refuses to start on
+# a network share:
+#   PGDATA is on 'nfs', which is not safe for a PostgreSQL database.
+#   Network shares (NFS/SMB) ... will corrupt your data.
+# (override exists: IGNORE_DATABASE_FSTYPE=true, at the risk it describes).
+# PostgreSQL needs local POSIX file locking; NFS does not give it that safely.
+#
+# Consequences, and why this is still the choice:
+#   - the volume is bound to ONE node. The pod is pinned there with a
+#     nodeSelector so it can never be scheduled onto a node without its data;
+#   - if that node's disk dies the database is gone. The photos on `nfs` are
+#     safe, but the index, users, albums and faces are not. Immich's own
+#     backup (Administration > Backup) or a pg_dump job should be set up; see
+#     docs/ops.md#immich.
+#
+# The image runs as root and drops to the `postgres` user (uid 999) itself via
+# gosu, after chown-ing PGDATA. So runAsNonRoot/runAsUser are deliberately not
+# set: forcing uid 1000 would break that chown.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -67,16 +87,19 @@ spec:
                 memory: 2Gi
             securityContext:
               allowPrivilegeEscalation: false
-              # postgres writes to its own /var/lib/postgresql/data and /run
+              # The only writes outside its volumes are /etc/postgresql (the
+              # config Immich's wrapper generates on each boot) and /run,
+              # both mounted below.
               readOnlyRootFilesystem: true
               capabilities: { drop: ["ALL"] }
     defaultPodOptions:
+      # A local-path volume exists on exactly one node, so the pod must stay
+      # on it or it will not find its data. Pin it to the first worker: the
+      # controllers are the nodes one resets and re-images, and the database
+      # should not live there.
+      nodeSelector:
+        kubernetes.io/hostname: orangepi-5
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 1000
-        runAsGroup: 1000
-        fsGroup: 1000
-        fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
     service:
@@ -88,11 +111,17 @@ spec:
     persistence:
       data:
         type: persistentVolumeClaim
-        storageClass: nfs-fast
+        storageClass: local-path
         accessMode: ReadWriteOnce
         size: 50Gi
         globalMounts:
           - path: /var/lib/postgresql/data
+      # Immich's wrapper copies a tuned postgresql.conf here and seds
+      # ##PGDATA into it on every start; ephemeral by design.
+      etc:
+        type: emptyDir
+        globalMounts:
+          - path: /etc/postgresql
       shm:
         type: emptyDir
         medium: Memory
