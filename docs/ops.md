@@ -58,8 +58,44 @@ EPHEMERAL is capped in `template/config/talos/all/74-ephemeral-volume.yaml.j2`.
 Without the cap Talos grows it to the whole disk at first boot and the data
 volume fails with `1 have not enough space`.
 
-Application data on `/var/mnt/data` is **not** backed up by anything yet. Treat
-it as local, disposable storage until a backup target is added.
+### StorageClasses
+
+Two, from the `storage` namespace (`template/config/kubernetes/apps/storage/`):
+
+| Class                      | Backend                                                                    | Mode                                                    | Reclaim  | Use                                                   |
+| -------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------- | -------- | ----------------------------------------------------- |
+| `local-path` **(default)** | `/var/mnt/data/local-path` on the NVMe of whichever node schedules the pod | `WaitForFirstConsumer`, `RWO`                           | `Delete` | fast, node-local app data                             |
+| `nfs`                      | Unraid NAS `192.168.1.170:/mnt/user/k8s`                                   | `Immediate`, `RWO` (NFS is shared but the class is RWO) | `Retain` | data that should survive a node, shared between nodes |
+
+`local-path` deliberately does **not** use Talos' default
+`/opt/local-path-provisioner`: that path is an overlay backed by RAM, so data
+written there is lost on reboot. It uses the NVMe data volume instead.
+
+`nfs` reuses the tower's existing `k8s` share (exported with
+`all_squash,anonuid=99,anongid=100`); a PVC becomes
+`/mnt/user/k8s/<namespace>-<pvc>-<pv>` on the NAS. `Retain` is intentional —
+the NAS copy is the only one and nothing backs it up.
+
+Provisioners:
+
+| App                  | Chart / image                                  | Notes                                                                                           |
+| -------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `storage/local-path` | `rancher/local-path-provisioner:v0.0.30`       | helper pods run in `storage`, which is labelled `pod-security.kubernetes.io/enforce=privileged` |
+| `storage/nfs`        | chart `nfs-subdir-external-provisioner` 4.0.18 | mounts NFS inside its pod, so it runs privileged; `nfsvers=4.1`                                 |
+
+Verify after changes:
+
+```sh
+kubectl get sc
+kubectl get pods -n storage
+# a PVC on either class, then read the file back from the backend:
+#   local: on the node under /var/mnt/data/local-path/
+#   nfs:   on the NAS under /mnt/user/k8s/
+```
+
+A `local-path` PVC only provisions on a node that has the data volume mounted.
+If a node boots from SD (no `u-data`), provisioning there fails with
+`mkdir /var/mnt/data: read-only file system` and the pod stays Pending.
 
 ## DNS, three layers
 
@@ -226,11 +262,14 @@ Envoy's `404`; an unadvertised SNI gets a TLS error instead.
 As built (2026-12-11):
 
 - `dragon-q6a` boots from its NVMe and runs the control plane.
-- `orangepi-5` is joined and Ready, but `talosctl get systemdisk` still reports
-  `mmcblk0` — it boots from the SD card. Its boot region is already written and
-  hash-verified on the NVMe, so the switch is: power off, remove the SD, power
-  on, then apply `talos/rendered/orangepi-5.yaml` so STATE/EPHEMERAL are
-  created on the NVMe. See
+- `orangepi-5` is joined, but `talosctl get systemdisk` still reports
+  `mmcblk0` — it boots from the SD card. Because of that its `u-data` volume
+  cannot provision (`disk.transport == "nvme" && system_disk` matches nothing),
+  so `local-path` cannot work there; the node is **cordoned** until it is
+  migrated. Its boot region is already written and hash-verified on the NVMe,
+  so the switch is: power off, remove the SD, power on, apply
+  `talos/rendered/orangepi-5.yaml`, confirm `u-data` mounts at
+  `/var/mnt/data`, then `kubectl uncordon orangepi-5`. See
   [bootstrap.md](bootstrap.md#orange-pi-5--factory-image).
 
 ## Backups
@@ -284,9 +323,10 @@ talosctl get extensions --nodes 192.168.1.206
 - The Q6A cannot be upgraded through Talos; every kernel/Talos change means a
   new image and a reflash of its NVMe.
 - No backup for application data, no WAF in front of tunnelled hostnames.
-- **No StorageClass**: `/var/mnt/data` is mounted on both nodes but no
-  provisioner claims it, so apps that need a PVC cannot deploy yet. Add a
-  provisioner (e.g. `local-path-provisioner` pointed at
-  `/var/mnt/data/local-path`) before adopting stateful apps.
+- Application data is not backed up: `local-path` volumes live on one node's
+  NVMe and the NFS share is a single NAS with no snapshot/backup job.
+- `local-path` is node-local: a pod that needs its volume must stay on the
+  node that provisioned it (no rescheduling guarantee). Use `nfs` for anything
+  that must follow a pod or be shared.
 - `cluster.toml` is not in Git (template default); the repo alone cannot
   reproduce the cluster without it.

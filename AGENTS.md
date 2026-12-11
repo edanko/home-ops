@@ -73,5 +73,9 @@ Step-by-step procedures live in `.agents/skills/` (harness-agnostic
   data `UserVolumeConfig` has no space on the same NVMe.
 - Cross-namespace Flux `dependsOn` must name the namespace, or Flux reports
   `kustomizations ... not found` and the chain stalls.
+- Storage: `local-path` is the default class and must stay pointed at
+  `/var/mnt/data/local-path` (Talos' `/opt/local-path-provisioner` is RAM).
+  Use the `nfs` class for volumes that must survive a node; it keeps data on
+  delete (`Retain`) because the NAS is the only copy.
 - Never `dd` to a disk that has mounted filesystems. Do not `talosctl reset` a
   disk-image boot medium; it wipes the boot region. See `docs/bootstrap.md`.
