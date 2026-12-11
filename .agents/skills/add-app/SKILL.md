@@ -23,8 +23,13 @@ Ask for anything not given:
    so Renovate tracks it.
 3. **Port**, and whether it gets a **route**: public (`envoy-towonel` +
    `envoy-external`) or LAN-only (`envoy-internal`).
-4. **Persistence**: does it store state? → a PVC on the `local-path` class
-   backed by `/var/mnt/data`.
+4. **Persistence**: does it store state? **There is no StorageClass in this
+   cluster yet** (`kubectl get sc` is empty), so a PVC has no provisioner.
+   `/var/mnt/data` exists on each node but nothing claims it. Adding a
+   provisioner (e.g. `local-path-provisioner` with
+   `paths: ["/var/mnt/data/local-path"]` and the namespace labelled
+   `pod-security.kubernetes.io/enforce=privileged`) is its own change — do it
+   first, then reference the class here.
 5. **Secrets**: Bitwarden key names (see the `add-secret` skill).
 6. **Dependencies**: other Flux Kustomizations it needs (cross-namespace
    `dependsOn` requires `namespace:`).

@@ -15,6 +15,7 @@ step-by-step procedures.
 | `add-secret`        | an app needs a credential from Bitwarden                         |
 | `expose-public-app` | making an app reachable from the internet through the tunnel     |
 | `add-node`          | joining another board to the cluster                             |
+| `update-q6a-image`  | any OS change on `dragon-q6a` (no talosctl upgrade)              |
 
 Ground rules that apply to every skill here:
 

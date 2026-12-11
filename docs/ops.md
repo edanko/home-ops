@@ -284,5 +284,9 @@ talosctl get extensions --nodes 192.168.1.206
 - The Q6A cannot be upgraded through Talos; every kernel/Talos change means a
   new image and a reflash of its NVMe.
 - No backup for application data, no WAF in front of tunnelled hostnames.
+- **No StorageClass**: `/var/mnt/data` is mounted on both nodes but no
+  provisioner claims it, so apps that need a PVC cannot deploy yet. Add a
+  provisioner (e.g. `local-path-provisioner` pointed at
+  `/var/mnt/data/local-path`) before adopting stateful apps.
 - `cluster.toml` is not in Git (template default); the repo alone cannot
   reproduce the cluster without it.
