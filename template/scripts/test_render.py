@@ -71,7 +71,13 @@ def test_flux_webhook_route_attaches_to_the_reachable_gateway():
         pytest.skip("no webhook route without a webhook provider")
     (route,) = documents("kubernetes/apps/flux-system/flux-operator/instance/httproute.yaml", "HTTPRoute")
     gateways = documents("kubernetes/apps/network/envoy-gateway/app/envoy.yaml", "Gateway")
-    expected = "envoy-external" if config()["gateways"]["external"] else "envoy-internal"
+    # With the towonel add-on, public traffic arrives through its own gateway,
+    # which the add-on renders rather than envoy-gateway.
+    if "towonel" in config()["addons"]:
+        expected = "envoy-towonel"
+        gateways += documents("kubernetes/apps/network/towonel-gateway/app/gateway.yaml", "Gateway")
+    else:
+        expected = "envoy-external" if config()["gateways"]["external"] else "envoy-internal"
     assert [ref["name"] for ref in route["spec"]["parentRefs"]] == [expected]
     assert expected in [gateway["metadata"]["name"] for gateway in gateways]
 

@@ -22,8 +22,15 @@ spec:
       hostnames:
         - "{{ .Release.Name }}.${SECRET_DOMAIN}"
       parentRefs:
+        #% if 'towonel' in addons %#
+        # Public traffic arrives through the tunnel, whose gateway is
+        # envoy-towonel (envoy-external has no public path without cloudflared).
+        - name: envoy-towonel
+          namespace: network
+        #% else %#
         - name: envoy-#{ 'external' if gateways.external else 'internal' }#
           namespace: network
+        #% endif %#
     monitoring:
       serviceMonitor:
         enabled: true

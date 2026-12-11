@@ -7,9 +7,15 @@ metadata:
 spec:
   hostnames: ["flux-webhook.${SECRET_DOMAIN}"]
   parentRefs:
+    #% if 'towonel' in addons %#
+    - name: envoy-towonel
+      namespace: network
+      sectionName: https
+    #% else %#
     - name: envoy-#{ 'external' if gateways.external else 'internal' }#
       namespace: network
       sectionName: https
+    #% endif %#
   rules:
     - backendRefs:
         - name: webhook-receiver

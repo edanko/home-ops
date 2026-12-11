@@ -22,7 +22,9 @@ spec:
       hostnames:
         - "{{ .Release.Name }}.${SECRET_DOMAIN}"
       parentRefs:
-        - name: envoy-external
+        # Public traffic arrives through the tunnel, whose gateway is
+        # envoy-towonel (envoy-external has no public path without cloudflared).
+        - name: envoy-towonel
           namespace: network
     monitoring:
       serviceMonitor:
