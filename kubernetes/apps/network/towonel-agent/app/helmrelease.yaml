@@ -1,0 +1,67 @@
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: towonel-agent
+spec:
+  chart:
+    kind: OCIRepository
+    spec:
+      url: oci://ghcr.io/bjw-s-labs/helm/app-template
+      ref:
+        tag: 5.3.0
+  interval: 1h
+  values:
+    controllers:
+      towonel-agent:
+        replicas: 2
+        strategy: RollingUpdate
+        annotations:
+          reloader.stakater.com/auto: "true"
+        containers:
+          app:
+            image:
+              repository: codeberg.org/towonel/towonel-agent
+              # renovate: datasource=docker depName=codeberg.org/towonel/towonel-agent
+              tag: 1.16.0
+            env:
+              RUST_LOG: info
+              TOWONEL_AGENT_HEALTH_LISTEN_ADDR: 0.0.0.0:9090
+              # Each entry tells the edge which SNI values belong to this
+              # tenant. Wildcards match one label only.
+              # Built as JSON so quotes in hostnames cannot break the list.
+              TOWONEL_AGENT_SERVICES: '[{"hostname":"oort.eu.org","origin":"envoy-towonel.network.svc.cluster.local:443","proxy_protocol":"v2"},{"hostname":"*.oort.eu.org","origin":"envoy-towonel.network.svc.cluster.local:443","proxy_protocol":"v2"},{"hostname":"external.oort.eu.org","origin":"envoy-towonel.network.svc.cluster.local:443","proxy_protocol":"v2"}]'
+              TOWONEL_INVITE_TOKEN:
+                valueFrom:
+                  secretKeyRef:
+                    name: towonel-agent-secret
+                    key: TOWONEL_INVITE_TOKEN
+            probes:
+              liveness: &probes
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /healthz
+                    port: &port 9090
+              readiness: *probes
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
+            resources:
+              requests:
+                cpu: 10m
+              limits:
+                memory: 64Mi
+    defaultPodOptions:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+    service:
+      app:
+        controller: towonel-agent
+        ports:
+          http:
+            port: *port

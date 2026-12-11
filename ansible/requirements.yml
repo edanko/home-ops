@@ -1,0 +1,6 @@
+---
+collections:
+  # docker_container, docker_volume and docker_image.
+  - name: community.docker
+  # ufw and other general modules.
+  - name: community.general

@@ -22,10 +22,19 @@ spec:
             key: api-token
     extraArgs:
       - --cloudflare-dns-records-per-page=1000
+      #% if 'towonel' in addons %#
+      # Towonel does SNI passthrough, which Cloudflare proxying breaks:
+      # publish grey-cloud records for routes on the tunnel gateway only.
+      - --gateway-label-filter=network in (towonel)
+      - --gateway-name=envoy-towonel
+      #% else %#
       - --cloudflare-proxied
+      #% endif %#
       - --crd-source-apiversion=externaldns.k8s.io/v1alpha1
       - --crd-source-kind=DNSEndpoint
+      #% if 'towonel' not in addons %#
       - --gateway-name=envoy-external
+      #% endif %#
     triggerLoopOnEvent: true
     policy: sync
     sources: ["crd", "gateway-httproute"]

@@ -1,0 +1,11 @@
+---
+# Hub hostname: a DNS A record to this VPS, unproxied (grey cloud).
+towonel_hub_domain: tunnel.oort.eu.org
+towonel_hub_acme_email: qwertyone@gmail.com
+# The hub grants hostname patterns per invite. Keep this a superset of the
+# agent's TOWONEL_AGENT_SERVICES (cluster.toml [addons.towonel]).
+towonel_hub_invite_name: home-ops
+towonel_hub_invite_hostnames:
+  - oort.eu.org
+  - "*.oort.eu.org"
+  - external.oort.eu.org

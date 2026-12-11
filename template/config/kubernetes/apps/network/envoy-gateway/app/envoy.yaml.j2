@@ -125,8 +125,16 @@ spec:
         - refused-stream
         - reset-before-request
   targetSelectors:
+    #% if 'towonel' in addons %#
+    # envoy-towonel expects PROXY protocol and has its own policy.
     - group: gateway.networking.k8s.io
       kind: Gateway
+      matchExpressions:
+        - { key: network, operator: NotIn, values: [towonel] }
+    #% else %#
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+    #% endif %#
   tcpKeepalive: {}
   timeout:
     http:

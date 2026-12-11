@@ -1,0 +1,34 @@
+---
+# ClusterIP Service only: the agent dials it in-cluster.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: envoy-towonel
+spec:
+  mergeType: StrategicMerge
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyService:
+        type: ClusterIP
+        externalTrafficPolicy: Cluster
+---
+# Expect PROXY protocol v2 from the agent, so Envoy sees real client IPs.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: envoy-towonel
+spec:
+  proxyProtocol: {}
+  http2:
+    onInvalidMessage: TerminateStream
+  tcpKeepalive: {}
+  tls:
+    minVersion: "1.2"
+    alpnProtocols:
+      - h2
+      - http/1.1
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: envoy-towonel

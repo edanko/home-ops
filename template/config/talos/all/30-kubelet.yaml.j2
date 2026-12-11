@@ -7,6 +7,10 @@ kind: KubeletConfig
 clusterDNS: ["#{ kubernetes.coredns_addr }#"]
 #% endif %#
 config:
+  # Container logs are written to EPHEMERAL; cap retention at 2 files x
+  # 10Mi per container instead of the default 5 x 10Mi.
+  containerLogMaxSize: 10Mi
+  containerLogMaxFiles: 2
   crashLoopBackOff:
     maxContainerRestartPeriod: 60s
   imageMaximumGCAge: 168h

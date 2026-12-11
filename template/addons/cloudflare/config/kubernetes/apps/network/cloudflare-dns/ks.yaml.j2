@@ -4,6 +4,10 @@ kind: Kustomization
 metadata:
   name: cloudflare-dns
 spec:
+  #% if 'external-secrets' in addons %#
+  dependsOn:
+    - name: bitwarden-store
+  #% endif %#
   interval: 1h
   patches: []
   path: ./kubernetes/apps/network/cloudflare-dns/app

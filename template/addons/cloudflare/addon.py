@@ -37,12 +37,14 @@ class Cloudflare(IssuerAddon):
     issuer = "letsencrypt-production"
     functions = (cloudflare_tunnel_id, cloudflare_tunnel_token)
 
+    # Cloudflare API token. With the external-secrets add-on enabled it is
+    # read from Bitwarden (CLOUDFLARE_API_TOKEN) instead and may be left empty.
     token: Annotated[str, StringConstraints(strip_whitespace=True)] = ""
     tunnel: bool = False
 
     @model_validator(mode="after")
     def check(self) -> Self:
-        if self.enabled and not self.token:
+        if self.tunnel and not self.token:
             raise ValueError("token is required when the add-on is enabled")
         return self
 
@@ -58,3 +60,5 @@ class Cloudflare(IssuerAddon):
     def check_config(self, config) -> None:
         if self.tunnel and config.gateways.external is None:
             raise ValueError("tunnel requires gateways.external")
+        if not self.token and "external-secrets" not in config.enabled_addons:
+            raise ValueError("token is required when the add-on is enabled")

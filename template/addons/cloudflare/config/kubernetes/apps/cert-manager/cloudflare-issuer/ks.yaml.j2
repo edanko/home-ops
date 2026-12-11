@@ -6,6 +6,9 @@ metadata:
 spec:
   dependsOn:
     - name: cert-manager
+    #% if 'external-secrets' in addons %#
+    - name: bitwarden-store
+    #% endif %#
   healthChecks:
     - apiVersion: cert-manager.io/v1
       kind: ClusterIssuer

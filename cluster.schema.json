@@ -24,6 +24,17 @@
             "tunnel": false
           }
         },
+        "external-secrets": {
+          "$ref": "#/$defs/ExternalSecrets",
+          "default": {
+            "enabled": false,
+            "api_url": "https://api.bitwarden.com",
+            "identity_url": "https://identity.bitwarden.com",
+            "organization_id": "",
+            "project_id": "",
+            "access_token": ""
+          }
+        },
         "k8s-gateway": {
           "$ref": "#/$defs/K8sGateway",
           "default": {
@@ -43,6 +54,15 @@
           "$ref": "#/$defs/Addon",
           "default": {
             "enabled": false
+          }
+        },
+        "towonel": {
+          "$ref": "#/$defs/Towonel",
+          "default": {
+            "enabled": false,
+            "hub_host": "",
+            "hostnames": [],
+            "agent_tag": "1.16.0"
           }
         },
         "unifi-dns": {
@@ -254,6 +274,45 @@
       "maxLength": 230,
       "pattern": "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\\.)+([a-z]{2,63}|xn--[a-z0-9]([-a-z0-9]{0,57}[a-z0-9])?)$",
       "type": "string"
+    },
+    "ExternalSecrets": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "api_url": {
+          "default": "https://api.bitwarden.com",
+          "title": "Api Url",
+          "type": "string"
+        },
+        "identity_url": {
+          "default": "https://identity.bitwarden.com",
+          "title": "Identity Url",
+          "type": "string"
+        },
+        "organization_id": {
+          "default": "",
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+          "title": "Organization Id",
+          "type": "string"
+        },
+        "project_id": {
+          "default": "",
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+          "title": "Project Id",
+          "type": "string"
+        },
+        "access_token": {
+          "default": "",
+          "title": "Access Token",
+          "type": "string"
+        }
+      },
+      "title": "ExternalSecrets",
+      "type": "object"
     },
     "Gateway": {
       "additionalProperties": false,
@@ -625,6 +684,37 @@
       "title": "Talos",
       "type": "object"
     },
+    "Towonel": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "hub_host": {
+          "default": "",
+          "pattern": "^(\\*\\.)?([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$",
+          "title": "Hub Host",
+          "type": "string"
+        },
+        "hostnames": {
+          "items": {
+            "pattern": "^(\\*\\.)?([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$",
+            "type": "string"
+          },
+          "title": "Hostnames",
+          "type": "array"
+        },
+        "agent_tag": {
+          "default": "1.16.0",
+          "title": "Agent Tag",
+          "type": "string"
+        }
+      },
+      "title": "Towonel",
+      "type": "object"
+    },
     "UnifiDns": {
       "additionalProperties": false,
       "properties": {
@@ -711,6 +801,14 @@
           "token": "",
           "tunnel": false
         },
+        "external-secrets": {
+          "access_token": "",
+          "api_url": "https://api.bitwarden.com",
+          "enabled": false,
+          "identity_url": "https://identity.bitwarden.com",
+          "organization_id": "",
+          "project_id": ""
+        },
         "k8s-gateway": {
           "enabled": false,
           "gateway": null
@@ -722,6 +820,12 @@
         },
         "spegel": {
           "enabled": false
+        },
+        "towonel": {
+          "agent_tag": "1.16.0",
+          "enabled": false,
+          "hostnames": [],
+          "hub_host": ""
         },
         "unifi-dns": {
           "api_key": "",

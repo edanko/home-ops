@@ -1,0 +1,9 @@
+# The only secret that stays in Git: ESO needs it before it can read
+# anything else from Bitwarden.
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: bitwarden-access-token
+stringData:
+  token: "#{ addons['external-secrets'].access_token }#"

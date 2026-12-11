@@ -1,0 +1,8 @@
+---
+all:
+  children:
+    vps:
+      hosts:
+        # ssh config alias `edge-spb`; needs passwordless sudo for the user.
+        edge-spb:
+          ansible_user: egor

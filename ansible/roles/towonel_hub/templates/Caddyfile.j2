@@ -1,0 +1,36 @@
+{
+	admin off
+	email {{ towonel_hub_acme_email }}
+
+	# L4 SNI demux on :443. The hub's own ACME only validates on 443, which
+	# the edge owns, so its name is routed to Caddy's TLS listener instead.
+	layer4 {
+		:443 {
+			@hub tls sni {{ towonel_hub_domain }}
+			route @hub {
+				proxy {
+					upstream 127.0.0.1:{{ towonel_hub_caddy_tls_port }}
+				}
+			}
+
+			@edge tls
+			route @edge {
+				proxy {
+					upstream 127.0.0.1:4443
+					proxy_protocol v2
+				}
+			}
+		}
+	}
+}
+
+# Caddy's own cert for the hub name; plain HTTP to the hub behind it.
+{{ towonel_hub_domain }}:{{ towonel_hub_caddy_tls_port }} {
+	bind 127.0.0.1
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+	reverse_proxy 127.0.0.1:{{ towonel_hub_internal_port }}
+}

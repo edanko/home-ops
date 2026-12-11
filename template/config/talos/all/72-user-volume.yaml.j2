@@ -1,0 +1,18 @@
+# Application data volume on the NVMe disk, mounted at /var/mnt/data.
+# Talos itself (EFI, STATE, EPHEMERAL) is installed on the same NVMe, so the
+# volume is capped: 60-80 GiB for PersistentVolumes and app data, leaving the
+# rest of the 128 GB disk to EPHEMERAL (etcd, containerd images, logs).
+---
+apiVersion: v1alpha1
+kind: UserVolumeConfig
+name: data
+provisioning:
+  diskSelector:
+    match: disk.transport == "nvme" && system_disk
+  minSize: 60GiB
+  maxSize: 80GiB
+filesystem:
+  type: xfs
+mount:
+  # No atime updates: fewer metadata writes on flash.
+  disableAccessTime: true

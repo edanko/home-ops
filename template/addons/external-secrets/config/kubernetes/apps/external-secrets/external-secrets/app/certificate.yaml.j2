@@ -1,0 +1,25 @@
+---
+# ESO verifies the SDK server's certificate, so it needs TLS. A self-signed
+# issuer is enough: only ESO, in the same cluster, connects to it.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: bitwarden-selfsigned
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: bitwarden-tls-certs
+spec:
+  secretName: bitwarden-tls-certs
+  issuerRef:
+    name: bitwarden-selfsigned
+    kind: Issuer
+  dnsNames:
+    - bitwarden-sdk-server.external-secrets.svc.cluster.local
+    - external-secrets-bitwarden-sdk-server.external-secrets.svc.cluster.local
+    - localhost
+  ipAddresses:
+    - 127.0.0.1

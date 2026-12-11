@@ -1,0 +1,20 @@
+---
+# renovate: datasource=github-releases depName=eleboucher/towonel
+towonel_hub_version: "1.16.0"
+towonel_hub_image: codeberg.org/towonel/towonel-hub-caddy
+towonel_hub_container_name: towonel
+towonel_hub_volume: towonel-data
+
+towonel_hub_public_url: "https://{{ towonel_hub_domain }}"
+towonel_hub_edge_advertised_addresses: "{{ towonel_hub_domain }}:443"
+# Loopback ports inside the container netns: Caddy fronts :443.
+towonel_hub_internal_port: 8443
+towonel_hub_caddy_tls_port: 18443
+
+# A previous installation to wipe on first run (container, volume, images).
+towonel_hub_stale_state: true
+
+towonel_hub_data_dir: "/var/lib/docker/volumes/{{ towonel_hub_volume }}/_data"
+towonel_hub_caddyfile_path: /etc/towonel/Caddyfile
+towonel_hub_uid: 10001
+towonel_hub_gid: 10001

@@ -158,6 +158,11 @@ def test_pihole_dns_addon_never_syncs():
 def test_addon_secret_is_base64(name: str, app: str):
     if not config()["addons"][name]["enabled"]:
         pytest.skip(f"the {name} add-on is disabled")
+    if "external-secrets" in config()["addons"] and name == "cloudflare":
+        # With external-secrets, Bitwarden holds the token and ESO syncs it.
+        (store,) = documents(f"kubernetes/apps/{app}/app/externalsecret.yaml", "ExternalSecret")
+        assert store["spec"]["secretStoreRef"]["name"] == "bitwarden"
+        return
     (secret,) = documents(f"kubernetes/apps/{app}/app/secret.sops.yaml", "Secret")
     assert "stringData" not in secret
 

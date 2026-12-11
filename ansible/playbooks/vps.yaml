@@ -1,0 +1,6 @@
+---
+- name: Towonel hub (tunnel edge) on the VPS
+  hosts: vps
+  become: true
+  roles:
+    - towonel_hub

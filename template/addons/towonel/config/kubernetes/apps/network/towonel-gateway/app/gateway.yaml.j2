@@ -1,0 +1,29 @@
+# The tunnel's own Gateway: its listener requires PROXY protocol v2 (set in
+# clienttrafficpolicy.yaml) and rejects plain TLS, so LAN traffic must stay on
+# envoy-internal. ClusterIP only: just the towonel-agent reaches it, so it
+# gets no Cilium LB IPAM address and is not announced.
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: envoy-towonel
+  labels:
+    network: towonel
+spec:
+  gatewayClassName: envoy
+  infrastructure:
+    parametersRef:
+      group: gateway.envoyproxy.io
+      kind: EnvoyProxy
+      name: envoy-towonel
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: 443
+      allowedRoutes:
+        namespaces:
+          from: All
+      tls:
+        certificateRefs:
+          - kind: Secret
+            name: ${SECRET_DOMAIN/./-}-production-tls

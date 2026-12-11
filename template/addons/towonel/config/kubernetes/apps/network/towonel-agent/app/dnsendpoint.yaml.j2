@@ -1,0 +1,17 @@
+# Unproxied (grey-cloud) CNAMEs to the hub: Cloudflare proxying would break
+# the SNI passthrough the edge depends on. Cloudflare flattens the apex.
+---
+apiVersion: externaldns.k8s.io/v1alpha1
+kind: DNSEndpoint
+metadata:
+  name: towonel-agent
+spec:
+  endpoints:
+    #% for hostname in towonel_hostnames(addons.towonel.hostnames, domain.name) %#
+    - dnsName: "#{ hostname }#"
+      recordType: CNAME
+      targets: ["#{ addons.towonel.hub_host }#"]
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "false"
+    #% endfor %#

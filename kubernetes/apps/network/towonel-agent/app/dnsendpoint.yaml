@@ -1,0 +1,27 @@
+# Unproxied (grey-cloud) CNAMEs to the hub: Cloudflare proxying would break
+# the SNI passthrough the edge depends on. Cloudflare flattens the apex.
+---
+apiVersion: externaldns.k8s.io/v1alpha1
+kind: DNSEndpoint
+metadata:
+  name: towonel-agent
+spec:
+  endpoints:
+    - dnsName: "oort.eu.org"
+      recordType: CNAME
+      targets: ["tunnel.oort.eu.org"]
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "false"
+    - dnsName: "*.oort.eu.org"
+      recordType: CNAME
+      targets: ["tunnel.oort.eu.org"]
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "false"
+    - dnsName: "external.oort.eu.org"
+      recordType: CNAME
+      targets: ["tunnel.oort.eu.org"]
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "false"

@@ -1,0 +1,31 @@
+# Talos appends audit events to /var/log/audit/kube/kube-apiserver.log with
+# no rotation. The default (Metadata for everything) logs the constant
+# get/list/watch polling of every controller, which measured ~440 MB/day.
+# Keep the trail for real changes (writes) and drop the read churn.
+---
+apiVersion: v1alpha1
+kind: KubeAuditPolicyConfig
+configuration:
+  apiVersion: audit.k8s.io/v1
+  kind: Policy
+  omitStages:
+    - RequestReceived
+  rules:
+    - level: None
+      verbs: ["get", "list", "watch"]
+    # Coordination/telemetry churn: Events fire constantly, Leases are
+    # renewed every few seconds by kubelet and the control plane.
+    - level: None
+      resources:
+        - group: ""
+          resources: ["events"]
+        - group: events.k8s.io
+          resources: ["events"]
+        - group: coordination.k8s.io
+          resources: ["leases"]
+    # Status subresource writes are controller bookkeeping, not user intent.
+    - level: None
+      resources:
+        - group: "*"
+          resources: ["*/status"]
+    - level: Metadata

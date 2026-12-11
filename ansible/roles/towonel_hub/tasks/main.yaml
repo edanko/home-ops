@@ -1,0 +1,96 @@
+---
+- name: Install Docker
+  ansible.builtin.apt:
+    # python3-docker: the SDK the community.docker modules need on the host.
+    name: [docker.io, python3-docker]
+    state: present
+    update_cache: true
+
+- name: Enable Docker
+  ansible.builtin.systemd_service:
+    name: docker
+    enabled: true
+    state: started
+
+# From scratch: the old compose-managed container, its volume and images go.
+- name: Remove the stale Towonel containers
+  community.docker.docker_container:
+    name: "{{ item }}"
+    state: absent
+    container_default_behavior: no_defaults
+  loop: ["tunnel-towonel-hub-1", towonel]
+  when: towonel_hub_stale_state
+
+- name: Remove the stale Towonel volume
+  community.docker.docker_volume:
+    volume_name: "{{ towonel_hub_volume }}"
+    state: absent
+  when: towonel_hub_stale_state
+
+- name: Remove the stale Towonel images
+  community.docker.docker_image:
+    name: "{{ item }}"
+    tag: latest
+    state: absent
+  loop: [codeberg.org/towonel/towonel-hub-caddy, codeberg.org/towonel/towonel-node]
+  when: towonel_hub_stale_state
+
+- name: Reset the stale-state flag so later tasks keep the data volume
+  ansible.builtin.set_fact:
+    towonel_hub_stale_state: false
+
+- name: Create the Towonel data volume
+  community.docker.docker_volume:
+    volume_name: "{{ towonel_hub_volume }}"
+
+- name: Let the container's non-root user own the data directory
+  ansible.builtin.file:
+    path: "{{ towonel_hub_data_dir }}"
+    state: directory
+    owner: "{{ towonel_hub_uid }}"
+    group: "{{ towonel_hub_gid }}"
+    mode: "0755"
+
+- name: Create the Towonel config directory
+  ansible.builtin.file:
+    path: "{{ towonel_hub_caddyfile_path | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# SNI demux on :443: the hub name goes to Caddy's own TLS listener (so the
+# agent gets a publicly trusted cert), everything else to the edge.
+- name: Install the Caddyfile
+  ansible.builtin.template:
+    src: Caddyfile.j2
+    dest: "{{ towonel_hub_caddyfile_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart towonel-hub
+
+- name: Install the towonel-hub systemd unit
+  ansible.builtin.template:
+    src: towonel-hub.service.j2
+    dest: /etc/systemd/system/towonel-hub.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart towonel-hub
+
+- name: Start and enable towonel-hub
+  ansible.builtin.systemd_service:
+    name: towonel-hub
+    daemon_reload: true
+    enabled: true
+    state: started
+
+- name: Wait for the hub health endpoint (off-VPS view, via Caddy's cert)
+  ansible.builtin.uri:
+    url: "{{ towonel_hub_public_url }}/v1/health"
+    validate_certs: true
+  register: towonel_hub_health
+  until: towonel_hub_health.status == 200
+  retries: 30
+  delay: 10

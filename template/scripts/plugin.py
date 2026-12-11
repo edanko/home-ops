@@ -41,6 +41,7 @@ def b64encode(value: str) -> str:
 class Plugin(makejinja.plugin.Plugin):
     def __init__(self, data: makejinja.plugin.Data) -> None:
         self.apps = data["addon_apps"]
+        self.addon_names = set(data["addons"])
         self.addons = [
             validate.ADDONS[name] for name, addon in data["addons"].items() if addon["enabled"]
         ]
@@ -52,7 +53,15 @@ class Plugin(makejinja.plugin.Plugin):
             return True
         # <name>/config/kubernetes/apps/<namespace>/<app>/...
         parts = path.relative_to(addons.ADDONS_DIR).parts
-        return len(parts) < 6 or parts[5] in self.apps.get(parts[4], [])
+        if len(parts) >= 6 and parts[5] not in self.apps.get(parts[4], []):
+            return False
+        # The cloudflare add-on's token Secrets come from Bitwarden through an
+        # ExternalSecret instead when the external-secrets add-on is enabled.
+        if path.is_relative_to(addons.config_dir("cloudflare")):
+            if "external-secrets" in self.addon_names:
+                return path.name != "secret.sops.yaml.j2"
+            return path.name != "externalsecret.yaml.j2"
+        return True
 
     def path_filters(self) -> makejinja.plugin.PathFilters:
         return [self.rendered]
