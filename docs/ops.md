@@ -204,6 +204,9 @@ internet ──▶ edge-spb / 31.77.169.193  (tunnel.oort.eu.org)
    `towonel invite add-hostnames --id <id> --hostnames '<pattern>'`), and an
    agent restart — the agent publishes its SNI list only at session start.
 
+- A service on **another LAN host** (Home Assistant and friends) can be
+  published the same way — see [external-hosts.md](external-hosts.md).
+
 > Cloudflare's WAF/bot protection is **not** in the path for tunnelled
 > hostnames any more. Add Coraza or similar in Envoy if that is needed.
 

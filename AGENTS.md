@@ -9,9 +9,11 @@ configuration rendered from `cluster.toml`.
 2. `docs/ops.md` — day-2 operations for **this** cluster: addresses, DNS,
    tunnel, secrets, storage, runbooks, troubleshooting.
 3. `docs/bootstrap.md` — how it was built, with the traps that cost time.
-4. `cluster.toml` is the single source of truth. Never hand-edit rendered
+4. `docs/external-hosts.md` — publishing a LAN service this repo does not
+   manage (Home Assistant).
+5. `cluster.toml` is the single source of truth. Never hand-edit rendered
    files under `bootstrap/`, `kubernetes/` or `talos/all|control-plane`.
-5. Render and validate after any change:
+6. Render and validate after any change:
 
     ```sh
     mise run configure
