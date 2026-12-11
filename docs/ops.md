@@ -253,7 +253,10 @@ already pulled is not downloaded again.
 Add a secret:
 
 ```sh
-# 1. in Bitwarden: create <KEY> in the project
+# 1. in Bitwarden: create <KEY> in the project (bws is a mise tool)
+export BWS_ACCESS_TOKEN=<machine-account token, see cluster.toml>
+mise exec -- bws secret create <KEY> '<value>' <project-id>
+mise exec -- bws secret list <project-id>                 # verify
 # 2. in the app:
 #    spec.data: [{secretKey: <ENV>, remoteRef: {key: <KEY>}}]
 # 3. render, commit, push; ESO syncs within refreshInterval (1h) or on demand:
@@ -277,17 +280,38 @@ namespace, each its own Flux Kustomization under
 
 ### Storage: where the data lives
 
-| Volume                              | Class      | Why                                                             |
-| ----------------------------------- | ---------- | --------------------------------------------------------------- |
-| Immich `/data` (media)              | `nfs`      | originals **and** thumbnails/encoded video; grows without bound |
-| Postgres `/var/lib/postgresql/data` | `nfs-fast` | the database — small, latency-sensitive, must be fast           |
-| ML `/cache`, tool data              | `nfs-fast` | model caches; re-downloadable, but slow to                      |
+| Volume                              | Class        | Why                                                             |
+| ----------------------------------- | ------------ | --------------------------------------------------------------- |
+| Immich `/data` (media)              | `nfs`        | originals **and** thumbnails/encoded video; grows without bound |
+| Postgres `/var/lib/postgresql/data` | `local-path` | node NVMe — the image **refuses** NFS, see below                |
+| ML `/cache`, tool data              | `nfs-fast`   | model caches; re-downloadable, but slow to                      |
 
 Immich keeps originals, thumbnails, encoded video, profile pictures and face
 crops under **one** root (`StorageCore.getBaseFolder` = `join(mediaLocation,
 folder)`), and checks paths with `startsWith(mediaLocation)`. So media cannot
-be split into "originals here, thumbs there": `/data` is one volume. Only the
-database and the model caches go to the SSD share.
+be split into "originals here, thumbs there": `/data` is one volume.
+
+**The database cannot live on NFS**, even though that is where data that must
+survive a node belongs. Immich's postgres image checks the filesystem type of
+`PGDATA` at startup and refuses to run off a network share:
+
+```text
+PGDATA is on 'nfs', which is not safe for a PostgreSQL database.
+Network shares (NFS/SMB), Windows drives, and VM shared folders will corrupt your data.
+```
+
+(An override exists — `IGNORE_DATABASE_FSTYPE=true` — and the warning above is
+the risk it trades.) PostgreSQL needs local POSIX locking. So `postgres` is on
+`local-path`, which has two consequences to accept knowingly:
+
+- the volume exists on exactly one node, so the HelmRelease pins the pod to
+  `orangepi-5` with a `nodeSelector`. It cannot be rescheduled elsewhere;
+- if that node's disk dies, the photos on `nfs` are safe but the **index,
+  users, albums and face data are gone**. That node's NVMe also thermally
+  shuts down (see
+  [the drive-health note](#how-the-opi-was-moved-to-nvme-and-a-drive-health-warning)),
+  which already took it `NotReady` once. Immich's own backup
+  (Administration → Backup) or a `pg_dump` job is not optional here.
 
 Both `api` and `microservices` mount the same media volume; NFS serves both
 pods across nodes, which the RWO claim permits here because the client is the
@@ -527,7 +551,16 @@ logged `frozen state error detected` and `I/O Error (sct 0x3 / sc 0x71)`, and on
 warm reboot lost it entirely (`error -ENODEV: probe failed`). After the user
 cleaned the SSD's contacts, a full reflash wrote at **310 MB/s** (previously
 22 MB/s), the 2.2 GB read-back matched, and **zero** NVMe errors were logged.
-That points at a contact problem rather than dying flash, but keep an eye on it.
+That looked like a contact problem.
+
+**Resolved: the drive overheats.** The owner identified overheating as the
+cause, not bad contacts and not failing NAND; powering the board off for a
+couple of minutes clears it. Treat the EPHEMERAL disk as a thermally
+constrained part: under sustained I/O it can drop out and take the node down
+with it, which is what happened after the Immich stack went in (containerd's
+`/var` started returning `input/output error`, the node went `NotReady` with
+`container runtime is down`). A few minutes powered off is the recovery; a
+heatsink or airflow would be the actual fix.
 
 **Warning, for the record:** Under the install it logged
 `nvme nvme0: frozen state error detected, reset controller` and

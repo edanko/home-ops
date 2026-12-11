@@ -17,14 +17,21 @@ sops-encrypted).
 - Use the real value the upstream app expects; if an API needs several fields,
   use several keys (`FOO_API_TOKEN`, `FOO_ORG_ID`) — do not invent a JSON blob.
 
-Existing keys: `CLOUDFLARE_API_TOKEN`, `TOWONEL_INVITE_TOKEN`.
+Existing keys: `CLOUDFLARE_API_TOKEN`, `TOWONEL_INVITE_TOKEN`, and the
+`IMMICH_*` set under `docs/ops.md#immich`.
 
-From a shell, with a machine-account token:
+From a shell, with a machine-account token. `bws` (the Bitwarden Secrets
+Manager CLI) is a mise tool, so run it through `mise exec` — a bare `bws` is
+not on `PATH`:
 
 ```sh
-BWS_ACCESS_TOKEN=<token> bws secret create <KEY> '<value>' <project-id>
-BWS_ACCESS_TOKEN=<token> bws secret list <project-id>          # verify
+export BWS_ACCESS_TOKEN=<token>
+mise exec -- bws secret create <KEY> '<value>' <project-id>
+mise exec -- bws secret list <project-id>          # verify
 ```
+
+The token in `cluster.toml` (`[addons.external-secrets].access_token`) is the
+same machine account the cluster uses, so it can create and read keys.
 
 ## Step 2 — reference it from the app
 

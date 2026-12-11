@@ -9,6 +9,10 @@ TALOSCONFIG = "{{config_root}}/talos/talosconfig"
 
 [tools]
 age = "1.4.0"
+# Bitwarden Secrets Manager CLI, for creating the keys ExternalSecrets read.
+# The bws binaries live in bitwarden/sdk under bws-v* tags (that repo's
+# "latest" release is the Python SDK), so pin the tag and match the asset.
+"github:bitwarden/sdk" = { version = "bws-v2.1.0", matching_regex = '^bws-.*\.zip$', rename_exe = "bws" }
 cloudflared = "2026.11.2"
 "aqua:home-operations/flate" = "0.8.2"
 flux2 = "2.10.1"
