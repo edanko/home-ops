@@ -48,6 +48,13 @@ data:
         conditions:
           - "[STATUS] == 200"
 
+      - name: Grafana
+        group: Monitoring
+        url: http://kube-prometheus-stack-grafana.o11y.svc.cluster.local/api/health
+        interval: 1m
+        conditions:
+          - "[STATUS] == 200"
+
       - name: Echo
         group: Apps
         url: http://echo.default.svc.cluster.local:80/
