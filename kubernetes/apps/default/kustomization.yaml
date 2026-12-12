@@ -10,3 +10,4 @@ resources:
   - ./namespace.yaml
   - ./echo/ks.yaml
   - ./omniroute/ks.yaml
+  - ./homepage/ks.yaml

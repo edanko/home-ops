@@ -1,0 +1,40 @@
+---
+# Homepage copies any of its nine config files it cannot find out of its own
+# skeleton, and the container root is read-only, so all nine are provided
+# here even when empty. `${VAR}` is expanded by Homepage itself *and* by Flux'
+# postBuild, so nothing here uses Homepage's own variables — only
+# ${SECRET_DOMAIN}, which postBuild fills in.
+#
+# Services are not listed: they come from the `gethomepage.dev/*` annotations
+# on the apps' HTTPRoutes (kubernetes.yaml gateway: true).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: homepage
+data:
+  kubernetes.yaml: |
+    mode: cluster
+    ingress: true
+    gateway: true
+  settings.yaml: |
+    title: ${SECRET_DOMAIN}
+    description: Home lab
+    headerStyle: boxed
+    hideVersion: true
+  widgets.yaml: |
+    - resources:
+        cpu: true
+        memory: true
+        disk: /
+    - search:
+        provider: duckduckgo
+  services.yaml: |
+    # Discovered from HTTPRoute annotations; nothing to list here.
+  bookmarks.yaml: |
+    - Developer:
+        - GitHub:
+            - href: https://github.com/edanko/home-ops
+  docker.yaml: ""
+  proxmox.yaml: ""
+  custom.css: ""
+  custom.js: ""

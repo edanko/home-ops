@@ -76,6 +76,12 @@ spec:
             port: 8080
     route:
       app:
+        annotations:
+          gethomepage.dev/enabled: "true"
+          gethomepage.dev/name: "Status"
+          gethomepage.dev/group: "Monitoring"
+          gethomepage.dev/description: "Service status page"
+          gethomepage.dev/icon: "mdi-chart-line"
         hostnames:
           - status.${SECRET_DOMAIN}
         parentRefs:

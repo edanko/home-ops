@@ -97,6 +97,12 @@ spec:
     # off the public tunnel.
     route:
       app:
+        annotations:
+          gethomepage.dev/enabled: "true"
+          gethomepage.dev/name: "Power Tools"
+          gethomepage.dev/group: "Media"
+          gethomepage.dev/description: "Bulk photo management"
+          gethomepage.dev/icon: "mdi-tools"
         hostnames:
           - power-tools.${SECRET_DOMAIN}
         parentRefs:

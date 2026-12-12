@@ -119,6 +119,12 @@ spec:
             port: 20128
     route:
       app:
+        annotations:
+          gethomepage.dev/enabled: "true"
+          gethomepage.dev/name: "OmniRoute"
+          gethomepage.dev/group: "AI"
+          gethomepage.dev/description: "LLM router"
+          gethomepage.dev/icon: "mdi-router-network"
         hostnames:
           - omniroute.${SECRET_DOMAIN}
         parentRefs:
