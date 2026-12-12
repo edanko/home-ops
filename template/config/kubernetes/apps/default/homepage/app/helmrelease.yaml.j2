@@ -29,8 +29,12 @@ spec:
               tag: v2.10.0
             env:
               TZ: Europe/Moscow
-              # Without this the dashboard answers 404 for its own hostname.
-              HOMEPAGE_ALLOWED_HOSTS: homepage.${SECRET_DOMAIN}
+              # Homepage rejects any Host header it was not told about, and the
+              # kubelet probes the pod's own IP, which cannot be listed ahead of
+              # time. "*" disables that check. It is safe enough here because the
+              # service is LAN only and sits behind the gateway, which already
+              # routes by Host: an unrelated hostname never reaches this pod.
+              HOMEPAGE_ALLOWED_HOSTS: "*"
               # Send logs to stdout so the read-only root never needs a log dir.
               LOG_TARGETS: stdout
             probes:
@@ -42,9 +46,6 @@ spec:
                   httpGet:
                     path: /api/healthcheck
                     port: 3000
-                    # Probe loopback, not the pod IP: Homepage's host check
-                    # allows 127.0.0.1 but rejects an unknown address.
-                    host: 127.0.0.1
                   initialDelaySeconds: 15
                   periodSeconds: 30
                   timeoutSeconds: 5
