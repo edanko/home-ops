@@ -9,3 +9,4 @@ components:
 resources:
   - ./namespace.yaml
   - ./prometheus-operator-crds/ks.yaml
+  - ./gatus/ks.yaml

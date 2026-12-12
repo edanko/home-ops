@@ -1,0 +1,80 @@
+---
+# gatus expands ${VAR} in its own config, and Flux expands ${VAR} in every
+# resource it applies. To keep the two from fighting, gatus's own values
+# (port, storage path) are written literally here; the only variable
+# reference is ${SECRET_DOMAIN}, which postBuild supplies.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gatus
+data:
+  config.yaml: |
+    endpoints:
+      # In-cluster checks: these hit each Service directly, so the page
+      # reports the application rather than the tunnel in front of it.
+      - name: Immich
+        group: Apps
+        url: http://immich.immich.svc.cluster.local:2283/api/server/ping
+        interval: 1m
+        conditions:
+          - "[STATUS] == 200"
+          - "[BODY].res == pong"
+
+      - name: Power Tools
+        group: Apps
+        url: http://power-tools.immich.svc.cluster.local:3000/api/health
+        interval: 1m
+        conditions:
+          - "[STATUS] == 200"
+
+      - name: Pet Tagger
+        group: Apps
+        url: http://pet-tagger.immich.svc.cluster.local:8000/
+        interval: 1m
+        conditions:
+          - "[STATUS] == 200"
+
+      - name: OmniRoute
+        group: Apps
+        url: http://omniroute.default.svc.cluster.local:20128/healthz
+        interval: 1m
+        conditions:
+          - "[STATUS] == 200"
+
+      - name: Echo
+        group: Apps
+        url: http://echo.default.svc.cluster.local:80/
+        interval: 5m
+        conditions:
+          - "[STATUS] == 200"
+
+      # End-to-end: this goes out through the Towonel tunnel and back, so a
+      # red check here means the public path is broken even if the pod is up.
+      - name: Immich (public)
+        group: Public
+        url: https://photos.${SECRET_DOMAIN}/api/server/ping
+        interval: 5m
+        conditions:
+          - "[STATUS] == 200"
+
+      - name: Status page
+        group: Public
+        url: https://status.${SECRET_DOMAIN}/health
+        interval: 5m
+        conditions:
+          - "[STATUS] == 200"
+
+    metrics: true
+
+    storage:
+      type: sqlite
+      caching: true
+      path: /data/gatus.db
+
+    ui:
+      title: Status | ${SECRET_DOMAIN}
+      header: Service status
+      description: Live health of the services on this cluster.
+
+    web:
+      port: 8080

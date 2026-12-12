@@ -9,6 +9,7 @@ components:
 resources:
   - ./namespace.yaml
   - ./prometheus-operator-crds/ks.yaml
+  - ./gatus/ks.yaml
   #% for app in addon_apps.get('o11y', []) %#
   - ./#{ app }#/ks.yaml
   #% endfor %#
