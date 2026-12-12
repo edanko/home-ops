@@ -1,0 +1,110 @@
+---
+# Prometheus, the operator that reconciles its CRs, Alertmanager, and Grafana.
+#
+# CRD ownership stays with the `prometheus-operator-crds` app: its chart
+# appVersion is v0.95.2, exactly the operator this chart ships, so the schemas
+# already match and `crds.enabled: false` avoids two owners fighting over them.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: kube-prometheus-stack
+spec:
+  chart:
+    kind: OCIRepository
+    spec:
+      url: oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack
+      ref:
+        tag: 96.2.1
+  interval: 1h
+  values:
+    crds:
+      enabled: false
+
+    prometheus:
+      prometheusSpec:
+        retention: 10d
+        # By default the operator only scrapes ServiceMonitors carrying this
+        # chart's release labels, which would silently ignore every existing
+        # one (cert-manager, cilium, flux, envoy...). Select everything.
+        serviceMonitorSelectorNilUsesHelmValues: false
+        podMonitorSelectorNilUsesHelmValues: false
+        probeSelectorNilUsesHelmValues: false
+        ruleSelectorNilUsesHelmValues: false
+        scrapeConfigSelectorNilUsesHelmValues: false
+        storageSpec:
+          volumeClaimTemplate:
+            spec:
+              storageClassName: local-path
+              accessModes: ["ReadWriteOnce"]
+              resources:
+                requests:
+                  storage: 10Gi
+        resources:
+          requests:
+            cpu: 100m
+            memory: 512Mi
+          limits:
+            memory: 2Gi
+
+    # Talos runs etcd, the controller-manager and the scheduler inside its own
+    # control plane and kube-proxy does not exist at all (Cilium replaces it).
+    # Left enabled, these render targets that can never be up.
+    kubeEtcd:
+      enabled: false
+    kubeControllerManager:
+      enabled: false
+    kubeScheduler:
+      enabled: false
+    kubeProxy:
+      enabled: false
+
+    alertmanager:
+      alertmanagerSpec:
+        storage:
+          volumeClaimTemplate:
+            spec:
+              storageClassName: local-path
+              accessModes: ["ReadWriteOnce"]
+              resources:
+                requests:
+                  storage: 1Gi
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            memory: 128Mi
+
+    grafana:
+      # Credentials come from Bitwarden through an ExternalSecret; the chart's
+      # default key names are admin-user / admin-password.
+      admin:
+        existingSecret: grafana-secret
+      persistence:
+        enabled: true
+        type: sts
+        storageClassName: local-path
+        accessModes: ["ReadWriteOnce"]
+        size: 2Gi
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 512Mi
+
+    prometheus-node-exporter:
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          memory: 128Mi
+
+    kube-state-metrics:
+      resources:
+        requests:
+          cpu: 10m
+          memory: 64Mi
+        limits:
+          memory: 256Mi
