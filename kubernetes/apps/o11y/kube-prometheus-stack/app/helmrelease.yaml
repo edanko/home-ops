@@ -20,8 +20,22 @@ spec:
     crds:
       enabled: false
 
+    # quay.io resets blob downloads from this network ("connection reset by
+    # peer" while copying layers) while ghcr.io and docker.io pull fine, so
+    # every image this chart takes from quay is redirected to its ghcr
+    # mirror, where the same repositories exist. The registries publish
+    # identical tags; only the host changes.
+    prometheusOperator:
+      image:
+        registry: ghcr.io
+      prometheusConfigReloader:
+        image:
+          registry: ghcr.io
+
     prometheus:
       prometheusSpec:
+        image:
+          registry: ghcr.io
         retention: 10d
         # By default the operator only scrapes ServiceMonitors carrying this
         # chart's release labels, which would silently ignore every existing
@@ -60,6 +74,8 @@ spec:
 
     alertmanager:
       alertmanagerSpec:
+        image:
+          registry: ghcr.io
         storage:
           volumeClaimTemplate:
             spec:
