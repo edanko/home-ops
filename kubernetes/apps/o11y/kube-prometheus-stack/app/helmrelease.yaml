@@ -37,6 +37,26 @@ spec:
         image:
           registry: ghcr.io
         retention: 10d
+        # kubelet does not apply fsGroup to hostPath volumes, which is what
+        # local-path provisions, so the PVC stays root-owned and Prometheus
+        # (uid 1000) cannot create its mmap query log: "open
+        # /prometheus/queries.active: permission denied". Hand the directory
+        # to the right owner before the server starts.
+        initContainers:
+          - name: fix-data-permissions
+            image: docker.io/busybox:1.37.0
+            command: ["chown", "-R", "1000:2000", "/prometheus"]
+            securityContext:
+              runAsNonRoot: false
+              runAsUser: 0
+              runAsGroup: 0
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: ["ALL"]
+                add: ["CHOWN"]
+            volumeMounts:
+              - name: prometheus-kube-prometheus-stack-prometheus-db
+                mountPath: /prometheus
         # By default the operator only scrapes ServiceMonitors carrying this
         # chart's release labels, which would silently ignore every existing
         # one (cert-manager, cilium, flux, envoy...). Select everything.
