@@ -14,7 +14,8 @@ rules:
     resources: ["ingresses"]
     verbs: ["get", "list"]
   - apiGroups: ["gateway.networking.k8s.io"]
-    resources: ["httproutes"]
+    # gateways is resolved by name to build each discovered route's address.
+    resources: ["httproutes", "gateways"]
     verbs: ["get", "list"]
   - apiGroups: ["metrics.k8s.io"]
     resources: ["nodes", "pods"]
