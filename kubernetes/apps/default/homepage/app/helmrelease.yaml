@@ -42,6 +42,9 @@ spec:
                   httpGet:
                     path: /api/healthcheck
                     port: 3000
+                    # Probe loopback, not the pod IP: Homepage's host check
+                    # allows 127.0.0.1 but rejects an unknown address.
+                    host: 127.0.0.1
                   initialDelaySeconds: 15
                   periodSeconds: 30
                   timeoutSeconds: 5
