@@ -71,6 +71,12 @@ spec:
               # Sets ALLOWED_HOSTS, CORS_ALLOWED_HOSTS and CSRF_TRUSTED_ORIGINS
               # from one URL, which is what stops Host-header attacks.
               PAPERLESS_URL: "https://paperless.${SECRET_DOMAIN}"
+              # PAPERLESS_URL only whitelists its own hostname plus loopback.
+              # paperless-ai and paperless-gpt call this app by its Service
+              # name ("http://paperless-ngx...:8000/api"), so Django would
+              # answer 400 DisallowedHost for every request they make. List the
+              # in-cluster names too; the browser keeps using the URL above.
+              PAPERLESS_ALLOWED_HOSTS: "paperless.${SECRET_DOMAIN},paperless-ngx,paperless-ngx.paperless,paperless-ngx.paperless.svc,paperless-ngx.paperless.svc.cluster.local"
               # Only the gateways may set X-Forwarded-For; the pod CIDR is
               # where they live (same as IMMICH_TRUSTED_PROXIES).
               PAPERLESS_TRUSTED_PROXIES: "10.42.0.0/16"
@@ -134,13 +140,22 @@ spec:
               # The consume directory is on NFS, which has no inotify.
               PAPERLESS_CONSUMER_POLLING_INTERVAL: "30"
             probes:
+              # The image's own HEALTHCHECK, spelled out: `curl` against
+              # localhost, which is a loopback host ALLOWED_HOSTS always
+              # accepts. An httpGet probe instead sends Host: <pod IP>:8000 and
+              # Django rejects that as DisallowedHost, which killed this
+              # container 19 times before the probe was changed.
               liveness: &probes
                 enabled: true
                 custom: true
                 spec:
-                  httpGet:
-                    path: /
-                    port: &port 8000
+                  exec:
+                    command:
+                      - curl
+                      - -fsS
+                      - --max-time
+                      - "2"
+                      - http://localhost:8000/
                   initialDelaySeconds: 0
                   periodSeconds: 15
                   timeoutSeconds: 5
@@ -150,9 +165,13 @@ spec:
                 enabled: true
                 custom: true
                 spec:
-                  httpGet:
-                    path: /
-                    port: *port
+                  exec:
+                    command:
+                      - curl
+                      - -fsS
+                      - --max-time
+                      - "2"
+                      - http://localhost:8000/
                   # first start runs migrations, then the superuser and index
                   # init services; give it room before the first probe lands.
                   periodSeconds: 10
@@ -237,7 +256,7 @@ spec:
         controller: paperless-ngx
         ports:
           http:
-            port: *port
+            port: 8000
     route:
       app:
         annotations:
