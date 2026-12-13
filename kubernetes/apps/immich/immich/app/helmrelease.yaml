@@ -137,7 +137,11 @@ spec:
                 cpu: 100m
                 memory: 512Mi
               limits:
-                memory: 3Gi
+                # 3Gi was hit exactly, so it was a ceiling and not the real
+                # peak: the container OOMKilled mid-job and BullMQ failed
+                # the in-flight jobs ("job stalled more than allowable
+                # limit"), which is what surfaced as a failed import.
+                memory: 5Gi
             securityContext: *sc
     defaultPodOptions:
       enableServiceLinks: false
