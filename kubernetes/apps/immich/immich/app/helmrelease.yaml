@@ -42,6 +42,12 @@ spec:
               IMMICH_PORT: &port 2283
               IMMICH_MEDIA_LOCATION: /data
               IMMICH_MACHINE_LEARNING_URL: http://machine-learning:3003
+              # Unset, the image runs EVERY worker, so the api pod would also
+              # do face recognition, OCR, thumbnails and duplicate detection —
+              # the same jobs microservices runs, on the same backlog. That
+              # doubled the work and OOMKilled the api in a loop.
+              # microservices overrides this in its own env block.
+              IMMICH_WORKERS_INCLUDE: api
               # POST /api/auth/admin-sign-up is public while no admin exists.
               # The app is on the public tunnel from its first minute, so the
               # window in which a stranger could register the first admin is
@@ -93,9 +99,8 @@ spec:
                 cpu: 25m
                 memory: 256Mi
               limits:
-                # 1Gi OOMKills the server during startup: it reaches "listening"
-                # at ~640Mi working set, then the cgroup (working set + page
-                # cache) crosses 1Gi a few seconds later.
+                # Sized for the api alone; before the worker split above it
+                # also carried the job workers and 1Gi was not enough.
                 memory: 2Gi
             securityContext: &sc
               allowPrivilegeEscalation: false
