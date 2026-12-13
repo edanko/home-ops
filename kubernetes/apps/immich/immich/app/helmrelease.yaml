@@ -93,7 +93,10 @@ spec:
                 cpu: 25m
                 memory: 256Mi
               limits:
-                memory: 1Gi
+                # 1Gi OOMKills the server during startup: it reaches "listening"
+                # at ~640Mi working set, then the cgroup (working set + page
+                # cache) crosses 1Gi a few seconds later.
+                memory: 2Gi
             securityContext: &sc
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: true
