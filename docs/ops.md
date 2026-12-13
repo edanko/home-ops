@@ -506,6 +506,16 @@ password variable.
 
 Until step 3 the two keys hold a `REPLACE_ME_*` placeholder, so the wrappers
 start but return 401 from paperless and from the LLM; they do not crash.
+`PAPERLESS_API_TOKEN` is the token from paperless-ngx; `PAPERLESS_LLM_API_KEY`
+is a key minted **in OmniRoute** and they are two different credentials.
+
+**paperless-ai also needs its own one-time setup completed.** Its
+`config.json` carries `setupCompleted`, and that flag has no environment
+override: `/health` answers `{"status":"not_configured"}` until the wizard has
+been clicked through once at `https://paperless-ai.oort.eu.org`. The paperless
+URL/token and the AI provider are already supplied by the HelmRelease, so the
+wizard shows them locked and only needs confirming. `PAPERLESS_AI_ADMIN_PASSWORD`
+is the login.
 
 ### Why paperless-ngx runs as root
 
