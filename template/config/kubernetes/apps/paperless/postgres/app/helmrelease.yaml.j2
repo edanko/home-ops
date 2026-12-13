@@ -1,0 +1,142 @@
+---
+# Paperless's database: documents, tags, correspondents, custom fields and the
+# classifier state. Only the media, the data directory and this database are
+# not disposable.
+#
+# `local-path`, NOT `nfs`/`nfs-fast`, for the same reason as Immich's postgres
+# (see docs/ops.md#immich): PostgreSQL needs local POSIX file locking, and the
+# NAS share is a network filesystem. Immich's postgres image refuses NFS
+# outright; the plain upstream image here would happily corrupt itself instead,
+# which is worse. The consequence to accept knowingly:
+#
+#   - the volume lives on exactly one node, so the pod is pinned there with a
+#     nodeSelector and cannot be rescheduled;
+#   - if that node's disk dies the database is gone. The media on `nfs` is safe,
+#     but the index and the metadata are not. A pg_dump job is the answer; it is
+#     not set up.
+#
+# The upstream compose file that defines paperless's supported layout pins
+# `postgres:18` and mounts `/var/lib/postgresql` (18 moved PGDATA to
+# /var/lib/postgresql/18/docker; the old /var/lib/postgresql/data is not the
+# volume any more). Both paperless and this file follow that.
+#
+# The image starts as root, chowns PGDATA and then drops to `postgres` (uid 999)
+# with gosu, so runAsNonRoot/runAsUser are deliberately not set.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: postgres
+spec:
+  chart:
+    kind: OCIRepository
+    spec:
+      url: oci://ghcr.io/bjw-s-labs/helm/app-template
+      ref:
+        tag: 5.3.0
+  interval: 1h
+  values:
+    controllers:
+      postgres:
+        strategy: Recreate
+        annotations:
+          reloader.stakater.com/auto: "true"
+        containers:
+          app:
+            image:
+              repository: docker.io/library/postgres
+              # renovate: datasource=docker depName=docker.io/library/postgres
+              tag: 18
+            env:
+              POSTGRES_INITDB_ARGS: "--data-checksums"
+              POSTGRES_USER:
+                valueFrom:
+                  secretKeyRef:
+                    name: postgres-secret
+                    key: POSTGRES_USER
+              POSTGRES_PASSWORD:
+                valueFrom:
+                  secretKeyRef:
+                    name: postgres-secret
+                    key: POSTGRES_PASSWORD
+              POSTGRES_DB:
+                valueFrom:
+                  secretKeyRef:
+                    name: postgres-secret
+                    key: POSTGRES_DB
+            probes:
+              liveness: &probes
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command:
+                      - sh
+                      - -c
+                      - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+                  initialDelaySeconds: 30
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 6
+              readiness: *probes
+            resources:
+              requests:
+                cpu: 25m
+                memory: 128Mi
+              limits:
+                memory: 1Gi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              # The stock entrypoint starts as root to chown PGDATA to the
+              # postgres user and then drops to it with gosu. This is the exact
+              # set that needs, found by running it on Immich's postgres:
+              # CHOWN/FOWNER/DAC_OVERRIDE for the chown, SETUID/SETGID for the
+              # switch. Nothing else.
+              capabilities:
+                drop: ["ALL"]
+                add: ["CHOWN", "FOWNER", "DAC_OVERRIDE", "SETUID", "SETGID"]
+    defaultPodOptions:
+      # A local-path volume exists on exactly one node, so the pod must stay on
+      # it or it will not find its data. Pin it to the first worker: the
+      # controllers are the nodes one resets and re-images, and the database
+      # should not live there (the same rule as immich/postgres).
+      #% set workers = nodes | rejectattr('controller', 'equalto', true) %#
+      #% set worker = (workers | first) if workers else (nodes | first) %#
+      nodeSelector:
+        kubernetes.io/hostname: #{ worker.name }#
+      enableServiceLinks: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+    service:
+      app:
+        controller: postgres
+        ports:
+          http:
+            port: 5432
+    persistence:
+      data:
+        type: persistentVolumeClaim
+        storageClass: local-path
+        accessMode: ReadWriteOnce
+        size: 10Gi
+        globalMounts:
+          # 18's PGDATA lives inside this directory (/var/lib/postgresql/18/docker),
+          # so the whole parent is the volume and the image can seed it.
+          - path: /var/lib/postgresql
+      # Writes outside the volumes: the socket directory and the shared memory
+      # segment, plus /tmp for the entrypoint.
+      run:
+        type: emptyDir
+        globalMounts:
+          - path: /run/postgresql
+      tmp:
+        type: emptyDir
+        globalMounts:
+          - path: /tmp
+      shm:
+        type: emptyDir
+        medium: Memory
+        sizeLimit: 128Mi
+        globalMounts:
+          - path: /dev/shm

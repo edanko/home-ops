@@ -1,0 +1,97 @@
+---
+# Paperless's broker: the task queue that feeds the document consumer, the
+# classifier training and the scheduled jobs. It is a queue, not a store —
+# paperless documents the broker as disposable — so it is emptyDir and a lost
+# queue only means the next task run is late, not that a document is lost.
+#
+# That is why there is no `--save ""` and `--appendonly no`: no RDB and no AOF,
+# so kill and recreate freely. (`PAPERLESS_REDIS` takes a single URL, so this
+# one server is both the broker and the cache.)
+#
+# The image defaults to port 6379 and the official compose file runs
+# `valkey/valkey:9-alpine`; the password comes from Bitwarden and is put in the
+# URL by paperless-ngx, not here.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: valkey
+spec:
+  chart:
+    kind: OCIRepository
+    spec:
+      url: oci://ghcr.io/bjw-s-labs/helm/app-template
+      ref:
+        tag: 5.3.0
+  interval: 1h
+  values:
+    controllers:
+      valkey:
+        strategy: Recreate
+        annotations:
+          reloader.stakater.com/auto: "true"
+        containers:
+          app:
+            image:
+              repository: docker.io/valkey/valkey
+              # renovate: datasource=docker depName=docker.io/valkey/valkey
+              tag: 9-alpine
+            args:
+              - valkey-server
+              - --save
+              - ""
+              - --appendonly
+              - "no"
+              - --requirepass
+              - $(REDIS_PASSWORD)
+            env:
+              REDIS_PASSWORD:
+                valueFrom:
+                  secretKeyRef:
+                    name: valkey-secret
+                    key: REDIS_PASSWORD
+            probes:
+              liveness: &probes
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command:
+                      - sh
+                      - -c
+                      - valkey-cli -a "$REDIS_PASSWORD" --no-auth-warning ping | grep -q PONG
+                  initialDelaySeconds: 0
+                  periodSeconds: 10
+                  timeoutSeconds: 1
+                  failureThreshold: 10
+              readiness: *probes
+            resources:
+              requests:
+                cpu: 10m
+                memory: 64Mi
+              limits:
+                memory: 256Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
+    defaultPodOptions:
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+    service:
+      app:
+        controller: valkey
+        ports:
+          http:
+            port: 6379
+    persistence:
+      data:
+        type: emptyDir
+        globalMounts:
+          - path: /data

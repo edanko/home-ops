@@ -1,0 +1,296 @@
+---
+# paperless-ngx: the archive itself — DOCX/PDF ingestion, OCR, tagging, search
+# and the web UI. The two AI helpers next to it (paperless-ai, paperless-gpt)
+# are separate apps that talk to this one over the API.
+#
+# LAN only. The documents are the most private thing in the cluster and none of
+# the three apps needs to be on the public tunnel, so the HTTPRoute is on
+# envoy-external alone (AdGuard resolves *.oort.eu.org to it, so LAN clients
+# reach it; see omniroute for the same choice).
+#
+# Storage layout:
+#   /usr/src/paperless/data    -> nfs-fast: the search index, the classifier and
+#                     the "task" bookkeeping. Small, rebuilt with
+#                     `manage.py document_index --reindex` if it is lost, but
+#                     slow to warm up, so it lives on the SSD share and
+#                     survives the node.
+#   /usr/src/paperless/media   -> nfs: originals, the PDF/A archive and
+#                     thumbnails. This is what grows without bound.
+#   /usr/src/paperless/consume -> nfs: a drop folder that is on the NAS, so a
+#                     document can be pushed to `consume` on the share.
+#   /usr/src/paperless/export  -> nfs: for `manage.py document_exporter`.
+#
+# `consume` is on NFS, which has no inotify, so consumption falls back to
+# polling — that is what PAPERLESS_CONSUMER_POLLING_INTERVAL is for.
+#
+# The database and the broker are separate apps (this namespace's postgres and
+# valkey); this container only speaks to them.
+#
+# Security: the image cannot run as a fixed non-root user here. It boots as
+# root, s6 rewrites the `paperless` account to USERMAP_UID/GID and then
+# s6-setuidgid drops to it. Upstream also cannot run rootless at all once
+# PAPERLESS_OCR_LANGUAGES is set (the init-tesseract-langs service apt-installs
+# the extra language packs at start), and Russian documents need the rus pack.
+# So: root with the minimum capability set, and a writable root filesystem for
+# that one apt call. Drop PAPERLESS_OCR_LANGUAGES and this can go back to
+# rootless + readOnlyRootFilesystem.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: paperless-ngx
+spec:
+  chart:
+    kind: OCIRepository
+    spec:
+      url: oci://ghcr.io/bjw-s-labs/helm/app-template
+      ref:
+        tag: 5.3.0
+  interval: 1h
+  timeout: 15m
+  values:
+    controllers:
+      paperless-ngx:
+        strategy: Recreate
+        annotations:
+          reloader.stakater.com/auto: "true"
+        containers:
+          app:
+            image:
+              repository: ghcr.io/paperless-ngx/paperless-ngx
+              # renovate: datasource=docker depName=ghcr.io/paperless-ngx/paperless-ngx
+              tag: 3.6.0
+            env:
+              TZ: Europe/Moscow
+              # The container starts as root and the s6 init renames the
+              # `paperless` user to this uid/gid before dropping to it. 1000 is
+              # what the image ships, so this is a no-op that documents the
+              # contract the volumes rely on (fsGroup 1000 below).
+              USERMAP_UID: "1000"
+              USERMAP_GID: "1000"
+              PAPERLESS_TIME_ZONE: Europe/Moscow
+              # Sets ALLOWED_HOSTS, CORS_ALLOWED_HOSTS and CSRF_TRUSTED_ORIGINS
+              # from one URL, which is what stops Host-header attacks.
+              PAPERLESS_URL: "https://paperless.${SECRET_DOMAIN}"
+              # Only the gateways may set X-Forwarded-For; the pod CIDR is
+              # where they live (same as IMMICH_TRUSTED_PROXIES).
+              PAPERLESS_TRUSTED_PROXIES: "#{ kubernetes.pod_cidr }#"
+              PAPERLESS_DBENGINE: postgresql
+              PAPERLESS_DBHOST: postgres
+              PAPERLESS_DBPORT: "5432"
+              PAPERLESS_DBNAME:
+                valueFrom:
+                  secretKeyRef:
+                    name: paperless-secret
+                    key: PAPERLESS_DB_DATABASE_NAME
+              PAPERLESS_DBUSER:
+                valueFrom:
+                  secretKeyRef:
+                    name: paperless-secret
+                    key: PAPERLESS_DB_USERNAME
+              PAPERLESS_DBPASS:
+                valueFrom:
+                  secretKeyRef:
+                    name: paperless-secret
+                    key: PAPERLESS_DB_PASSWORD
+              PAPERLESS_REDIS:
+                # The whole URL is a Bitwarden key: the chart sorts env vars by
+                # name, so this cannot be built from a separate password var
+                # with $(VAR) the way the Redis docs suggest — Kubernetes only
+                # expands vars declared earlier in the list.
+                valueFrom:
+                  secretKeyRef:
+                    name: paperless-secret
+                    key: PAPERLESS_REDIS_URL
+              PAPERLESS_SECRET_KEY:
+                valueFrom:
+                  secretKeyRef:
+                    name: paperless-secret
+                    key: PAPERLESS_SECRET_KEY
+              # Creates the superuser at start instead of leaving the public
+              # first-login form open. Like Immich's IMMICH_ALLOW_SETUP, this
+              # closes the window in which someone else could claim the admin
+              # account; unlike it, no second deploy is needed to log in.
+              PAPERLESS_ADMIN_USER: admin
+              PAPERLESS_ADMIN_MAIL: "admin@${SECRET_DOMAIN}"
+              PAPERLESS_ADMIN_PASSWORD:
+                valueFrom:
+                  secretKeyRef:
+                    name: paperless-secret
+                    key: PAPERLESS_ADMIN_PASSWORD
+              # Office documents (DOCX, ODT, XLSX, PPTX…) are the one thing
+              # paperless cannot parse itself: it sends them to Apache Tika,
+              # which sends anything it cannot read to Gotenberg, which drives
+              # LibreOffice. Upstream's docker-compose ships them this way, and
+              # without them an office file is rejected as an unsupported mime
+              # type. PDFs, TIFF and images do not use either.
+              PAPERLESS_TIKA_ENABLED: "1"
+              PAPERLESS_TIKA_ENDPOINT: "http://localhost:9998"
+              PAPERLESS_TIKA_GOTENBERG_ENDPOINT: "http://localhost:3000"
+              # rus+eng: Russian documents are OCR'd in Russian and English.
+              # The rus pack is not in the image (it ships eng/deu/fra/ita/spa)
+              # and is installed at start by init-tesseract-langs.
+              PAPERLESS_OCR_LANGUAGE: rus+eng
+              PAPERLESS_OCR_LANGUAGES: rus
+              # The consume directory is on NFS, which has no inotify.
+              PAPERLESS_CONSUMER_POLLING_INTERVAL: "30"
+            probes:
+              liveness: &probes
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /
+                    port: &port 8000
+                  initialDelaySeconds: 0
+                  periodSeconds: 15
+                  timeoutSeconds: 5
+                  failureThreshold: 10
+              readiness: *probes
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /
+                    port: *port
+                  # first start runs migrations, then the superuser and index
+                  # init services; give it room before the first probe lands.
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 60
+            resources:
+              requests:
+                cpu: 100m
+                memory: 512Mi
+              limits:
+                memory: 3Gi
+            securityContext:
+              allowPrivilegeEscalation: false
+              # init-tesseract-langs runs `apt-get install tesseract-ocr-rus`
+              # at container start, into /usr/share and /var/lib/dpkg. That is
+              # the only reason this is not read-only.
+              readOnlyRootFilesystem: false
+              capabilities:
+                drop: ["ALL"]
+                add: ["CHOWN", "FOWNER", "DAC_OVERRIDE", "SETUID", "SETGID"]
+          # Apache Tika parses office formats; Gotenberg (LibreOffice) turns
+          # them into PDFs for the archive copy. Both listen on this pod's
+          # loopback, which is why paperless is pointed at localhost above.
+          tika:
+            image:
+              repository: docker.io/apache/tika
+              # renovate: datasource=docker depName=docker.io/apache/tika
+              tag: 4.3.0-full
+            resources:
+              requests:
+                cpu: 10m
+                memory: 256Mi
+              limits:
+                # The image sets no -Xmx, so the JVM sizes its heap from this.
+                memory: 1536Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities: { drop: ["ALL"] }
+          gotenberg:
+            image:
+              repository: docker.io/thecodingmachine/gotenberg
+              # renovate: datasource=docker depName=docker.io/thecodingmachine/gotenberg
+              tag: 8.30.1
+            env:
+              # Office conversion goes through LibreOffice; the bundled
+              # Chromium is only for HTML/URL sources and costs hundreds of MiB
+              # of RSS, so it stays off.
+              DISABLE_GOOGLE_CHROME: "1"
+            probes:
+              liveness: &gotenbergProbes
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /health
+                    port: &gotenbergPort 3000
+                  initialDelaySeconds: 10
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              readiness: *gotenbergProbes
+            resources:
+              requests:
+                cpu: 10m
+                memory: 256Mi
+              limits:
+                memory: 1Gi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities: { drop: ["ALL"] }
+    defaultPodOptions:
+      enableServiceLinks: false
+      securityContext:
+        # Not runAsNonRoot: see the header comment (s6 runs as root and
+        # remaps/drops to `paperless`).
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+    service:
+      app:
+        controller: paperless-ngx
+        ports:
+          http:
+            port: *port
+    route:
+      app:
+        annotations:
+          gethomepage.dev/enabled: "true"
+          gethomepage.dev/name: "Paperless-ngx"
+          gethomepage.dev/group: "Documents"
+          gethomepage.dev/description: "Document archive"
+          gethomepage.dev/icon: "mdi-file-document-multiple"
+        hostnames:
+          - paperless.${SECRET_DOMAIN}
+        parentRefs:
+          # LAN only. AdGuard resolves *.oort.eu.org to envoy-external's
+          # address, so a route on envoy-internal alone is unreachable from the
+          # LAN, and there is no towonel parent: nothing here goes public.
+          - name: envoy-#{ 'external' if gateways.external else 'internal' }#
+            namespace: network
+            sectionName: https
+    persistence:
+      data:
+        type: persistentVolumeClaim
+        storageClass: nfs-fast
+        accessMode: ReadWriteOnce
+        size: 10Gi
+        globalMounts:
+          - path: /usr/src/paperless/data
+      media:
+        type: persistentVolumeClaim
+        storageClass: nfs
+        accessMode: ReadWriteOnce
+        size: 100Gi
+        globalMounts:
+          - path: /usr/src/paperless/media
+      consume:
+        type: persistentVolumeClaim
+        storageClass: nfs
+        accessMode: ReadWriteOnce
+        size: 5Gi
+        globalMounts:
+          - path: /usr/src/paperless/consume
+      export:
+        type: persistentVolumeClaim
+        storageClass: nfs
+        accessMode: ReadWriteOnce
+        size: 5Gi
+        globalMounts:
+          - path: /usr/src/paperless/export
+      # Everything the image would otherwise write into the read-only parts of
+      # its own tree: the s6 run directories and the workers' scratch.
+      run:
+        type: emptyDir
+        globalMounts:
+          - path: /run
+      tmp:
+        type: emptyDir
+        globalMounts:
+          - path: /tmp

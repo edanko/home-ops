@@ -1,0 +1,167 @@
+---
+# paperless-ai (clusterzx): reads new documents from paperless-ngx and proposes
+# a title, tags, correspondent, document type and date using an LLM. v4 has its
+# own login and stores its settings in /app/data/config.json, so almost nothing
+# is configured here: the endpoint and the key are environment (which locks them
+# in the UI), everything else is chosen in the web UI.
+#
+# The model goes through the in-cluster OmniRoute router rather than out to a
+# provider: it is already deployed here for exactly this, and it keeps the
+# provider credentials out of this app. AI_PROVIDER=custom is OmniRoute's
+# OpenAI-compatible endpoint.
+#
+# LAN only, like the rest of the stack: it holds the LLM key and it can rewrite
+# every document in the archive.
+#
+# The image has no USER instruction, so it starts as root. That is harmless here
+# (read-only container traffic, one data volume) but it means the data volume is
+# chowned by fsGroup 1000 and the app writes there as root.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: paperless-ai
+spec:
+  chart:
+    kind: OCIRepository
+    spec:
+      url: oci://ghcr.io/bjw-s-labs/helm/app-template
+      ref:
+        tag: 5.3.0
+  interval: 1h
+  timeout: 15m
+  values:
+    controllers:
+      paperless-ai:
+        strategy: Recreate
+        annotations:
+          reloader.stakater.com/auto: "true"
+        containers:
+          app:
+            image:
+              repository: ghcr.io/clusterzx/paperless-ai
+              # renovate: datasource=docker depName=ghcr.io/clusterzx/paperless-ai
+              tag: 4.9.4
+            env:
+              TZ: Europe/Moscow
+              PAPERLESS_AI_PORT: "3000"
+              # Paperless as the app sees it (in-cluster), and as the browser
+              # sees it (for the links it renders).
+              PAPERLESS_API_URL: "http://paperless-ngx.paperless.svc.cluster.local:8000/api"
+              PAPERLESS_PUBLIC_URL: "https://paperless.${SECRET_DOMAIN}"
+              # This app's own URL, for the OIDC redirect URI later and for the
+              # links it builds. Not used for auth now.
+              PAPERLESS_AI_URL: "https://paperless-ai.${SECRET_DOMAIN}"
+              # The first administrator, created at start while no account
+              # exists; ignored afterwards. Without it the first visitor to the
+              # UI would go through the setup wizard and could claim the admin.
+              PAPERLESS_AI_ADMIN_USERNAME: admin
+              PAPERLESS_AI_ADMIN_PASSWORD:
+                valueFrom:
+                  secretKeyRef:
+                    name: paperless-ai-secret
+                    key: PAPERLESS_AI_ADMIN_PASSWORD
+              # OmniRoute's OpenAI-compatible endpoint. AI_PROVIDER=custom is
+              # the wire protocol (chat completions); "custom" is not a vendor.
+              AI_PROVIDER: custom
+              CUSTOM_BASE_URL: "http://omniroute.default.svc.cluster.local:20128/v1"
+              CUSTOM_MODEL: "strata/qwen4-35b-a3b-gsq-rco-iq3_xxs"
+              CUSTOM_API_KEY:
+                valueFrom:
+                  secretKeyRef:
+                    name: paperless-ai-secret
+                    key: PAPERLESS_LLM_API_KEY
+              # Created in paperless-ngx (Settings → API tokens) and stored in
+              # Bitwarden; the stack comes up before the token exists.
+              PAPERLESS_API_TOKEN:
+                valueFrom:
+                  secretKeyRef:
+                    name: paperless-ai-secret
+                    key: PAPERLESS_API_TOKEN
+            probes:
+              # The image ships this exact check as its HEALTHCHECK.
+              liveness: &probes
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /health
+                    port: &port 3000
+                  initialDelaySeconds: 15
+                  periodSeconds: 15
+                  timeoutSeconds: 5
+                  failureThreshold: 5
+              readiness: *probes
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /health
+                    port: *port
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 30
+            resources:
+              requests:
+                cpu: 50m
+                memory: 256Mi
+              limits:
+                memory: 2Gi
+            securityContext:
+              allowPrivilegeEscalation: false
+              # The image is not built for a read-only root: it runs as root,
+              # keeps its PaddleOCR models and caches outside /app/data, and
+              # fails at runtime if any of those paths cannot be written. The
+              # writable paths that are known are emptyDirs below.
+              readOnlyRootFilesystem: false
+              capabilities: { drop: ["ALL"] }
+    defaultPodOptions:
+      enableServiceLinks: false
+      securityContext:
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+    service:
+      app:
+        controller: paperless-ai
+        ports:
+          http:
+            port: *port
+    route:
+      app:
+        annotations:
+          gethomepage.dev/enabled: "true"
+          gethomepage.dev/name: "paperless-ai"
+          gethomepage.dev/group: "Documents"
+          gethomepage.dev/description: "AI metadata suggestions"
+          gethomepage.dev/icon: "mdi-file-document-edit"
+        hostnames:
+          - paperless-ai.${SECRET_DOMAIN}
+        parentRefs:
+          # LAN only.
+          - name: envoy-#{ 'external' if gateways.external else 'internal' }#
+            namespace: network
+            sectionName: https
+    persistence:
+      data:
+        type: persistentVolumeClaim
+        storageClass: nfs-fast
+        accessMode: ReadWriteOnce
+        size: 1Gi
+        globalMounts:
+          - path: /app/data
+      # Thumbnails it renders for its review screen, and the rest of the image
+      # tree the Node process would write into.
+      tmp:
+        type: emptyDir
+        globalMounts:
+          - path: /tmp
+      logs:
+        type: emptyDir
+        globalMounts:
+          - path: /app/logs
+      images:
+        type: emptyDir
+        globalMounts:
+          - path: /app/public/images

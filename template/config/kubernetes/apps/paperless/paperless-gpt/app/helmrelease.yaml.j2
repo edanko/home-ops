@@ -1,0 +1,153 @@
+---
+# paperless-gpt (icereed): LLM-generated titles, tags, correspondents, document
+# types and - optionally - LLM-enhanced OCR with a text layer, plus the linking
+# of documents that cite each other's numbers.
+#
+# **It has no authentication at all.** Whoever can reach port 8080 can rewrite
+# every document in paperless-ngx and spend the LLM budget. That is the reason
+# this route is on envoy-external only and must never get a towonel parent:
+# paperless-ai next door has its own login, this one does not.
+#
+# LLM and OCR both go through the in-cluster OmniRoute router
+# (LLM_PROVIDER=openai + OPENAI_BASE_URL is the OpenAI-compatible path; "openai"
+# here is the wire protocol, not api.openai.com).
+#
+# State lives in three directories — prompts (editable in the UI), config (the
+# UI settings) and db (undo history and the OCR run log) — so all three are on
+# one volume with subPaths instead of being lost on the next restart.
+#
+# The image starts as root only to add a user; entrypoint.sh sees a non-root
+# uid and runs the binary directly, so it is started as 1000 here. No PUID/PGID:
+# those exist for the root path only.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: paperless-gpt
+spec:
+  chart:
+    kind: OCIRepository
+    spec:
+      url: oci://ghcr.io/bjw-s-labs/helm/app-template
+      ref:
+        tag: 5.3.0
+  interval: 1h
+  timeout: 15m
+  values:
+    controllers:
+      paperless-gpt:
+        strategy: Recreate
+        annotations:
+          reloader.stakater.com/auto: "true"
+        containers:
+          app:
+            image:
+              repository: docker.io/icereed/paperless-gpt
+              # renovate: datasource=docker depName=icereed/paperless-gpt
+              tag: v0.31.0
+            env:
+              TZ: Europe/Moscow
+              PAPERLESS_BASE_URL: "http://paperless-ngx.paperless.svc.cluster.local:8000"
+              # For the links it renders back into paperless.
+              PAPERLESS_PUBLIC_URL: "https://paperless.${SECRET_DOMAIN}"
+              # Created in paperless-ngx (Settings → API tokens) and stored in
+              # Bitwarden; the stack comes up before the token exists.
+              PAPERLESS_API_TOKEN:
+                valueFrom:
+                  secretKeyRef:
+                    name: paperless-gpt-secret
+                    key: PAPERLESS_API_TOKEN
+              # OmniRoute, OpenAI-compatible.
+              LLM_PROVIDER: openai
+              OPENAI_BASE_URL: "http://omniroute.default.svc.cluster.local:20128/v1"
+              LLM_MODEL: "strata/qwen4-35b-a3b-gsq-rco-iq3_xxs"
+              VISION_LLM_PROVIDER: openai
+              VISION_LLM_MODEL: "strata/qwen4-35b-a3b-gsq-rco-iq3_xxs"
+              OPENAI_API_KEY:
+                valueFrom:
+                  secretKeyRef:
+                    name: paperless-gpt-secret
+                    key: PAPERLESS_LLM_API_KEY
+              # OCR_PROVIDER=llm is the default; stated so a change upstream
+              # does not silently switch the OCR engine to a hosted service.
+              OCR_PROVIDER: llm
+            probes:
+              liveness: &probes
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /
+                    port: &port 8080
+                  initialDelaySeconds: 15
+                  periodSeconds: 15
+                  timeoutSeconds: 5
+                  failureThreshold: 5
+              readiness: *probes
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /
+                    port: *port
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 30
+            resources:
+              requests:
+                cpu: 50m
+                memory: 128Mi
+              limits:
+                memory: 1Gi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
+    defaultPodOptions:
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+    service:
+      app:
+        controller: paperless-gpt
+        ports:
+          http:
+            port: *port
+    route:
+      app:
+        annotations:
+          gethomepage.dev/enabled: "true"
+          gethomepage.dev/name: "paperless-gpt"
+          gethomepage.dev/group: "Documents"
+          gethomepage.dev/description: "LLM titles, tags and OCR"
+          gethomepage.dev/icon: "mdi-file-document-outline"
+        hostnames:
+          - paperless-gpt.${SECRET_DOMAIN}
+        parentRefs:
+          # LAN only, and NOT on envoy-towonel: this app has no login.
+          - name: envoy-#{ 'external' if gateways.external else 'internal' }#
+            namespace: network
+            sectionName: https
+    persistence:
+      data:
+        type: persistentVolumeClaim
+        storageClass: nfs-fast
+        accessMode: ReadWriteOnce
+        size: 5Gi
+        globalMounts:
+          - path: /app/prompts
+            subPath: prompts
+          - path: /app/config
+            subPath: config
+          - path: /app/db
+            subPath: db
+      tmp:
+        type: emptyDir
+        globalMounts:
+          - path: /tmp

@@ -245,8 +245,10 @@ already pulled is not downloaded again.
 - Only one secret stays in Git: the machine-account access token
   (`kubernetes/apps/external-secrets/bitwarden-store/app/access-token.sops.yaml`).
 - Bitwarden key names are project-wide unique. Current keys:
-  `CLOUDFLARE_API_TOKEN`, `TOWONEL_INVITE_TOKEN`, and the six `IMMICH_*` keys
-  listed under [Immich](#immich).
+  `CLOUDFLARE_API_TOKEN`, `TOWONEL_INVITE_TOKEN`, the six `IMMICH_*` keys
+  listed under [Immich](#immich), the four `OMNIROUTE_*` keys, the two
+  `GRAFANA_*` keys, and the nine `PAPERLESS_*` keys listed under
+  [Paperless](#paperless).
 - Self-hosting Bitwarden later only changes `api_url`, `identity_url` and the
   IDs; every `ExternalSecret` keeps the store name.
 
@@ -403,6 +405,125 @@ implies, and what was done about it:
   `power-tools` also reaches Postgres directly, and `pet-tagger`'s UI has no
   authentication at all. They are on `envoy-external` only and must stay off
   the public tunnel.
+
+## Paperless
+
+A document archive at `paperless.oort.eu.org`, with two AI helpers next to it
+in the `paperless` namespace, each its own Flux Kustomization under
+`template/config/kubernetes/apps/paperless/`:
+
+| App             | Image                                       | Role                                                      |
+| --------------- | ------------------------------------------- | --------------------------------------------------------- |
+| `postgres`      | `docker.io/library/postgres:18`             | documents, tags, correspondents, classifier state         |
+| `valkey`        | `docker.io/valkey/valkey:9-alpine`          | task queue; emptyDir, a lost queue only delays a task     |
+| `paperless-ngx` | `ghcr.io/paperless-ngx/paperless-ngx:3.6.0` | ingestion, OCR, search, web UI, + Tika/Gotenberg sidecars |
+| `paperless-ai`  | `ghcr.io/clusterzx/paperless-ai:4.9.4`      | suggests title/tags/correspondent/type via the LLM        |
+| `paperless-gpt` | `docker.io/icereed/paperless-gpt:v0.31.0`   | LLM titles/tags, optional LLM OCR, document linking       |
+
+All three UIs are **LAN only** — `envoy-external` and no `envoy-towonel`
+parent. The documents are the most private data in the cluster, and
+`paperless-gpt` has **no authentication at all**: anyone who can reach its
+port can rewrite every document and spend the LLM budget. Do not put it on the
+tunnel. `paperless-ai` does have its own login (v4) but holds the same LLM key.
+
+### Storage: where the data lives
+
+| Volume                                           | Class        | Why                                             |
+| ------------------------------------------------ | ------------ | ----------------------------------------------- |
+| Paperless `media` (originals + archive)          | `nfs`        | grows without bound; must survive a node        |
+| Paperless `consume` / `export`                   | `nfs`        | a drop folder on the NAS; exporter output       |
+| Paperless `data` (index + classifier)            | `nfs-fast`   | small, latency-sensitive, rebuildable if lost   |
+| Postgres `/var/lib/postgresql`                   | `local-path` | PostgreSQL needs local POSIX locking, never NFS |
+| `paperless-ai` `/app/data`, `paperless-gpt` data | `nfs-fast`   | UI settings, prompts, OCR log                   |
+
+The database repeats the Immich trade-off: `local-path` on the NVMe of one
+node, pinned there with a `nodeSelector` (the first worker), so it cannot be
+rescheduled and its disk failure loses the index and metadata while the media
+stays safe. A `pg_dump` job is the answer and is **not** set up.
+
+`consume` is on NFS, which has no inotify, so
+`PAPERLESS_CONSUMER_POLLING_INTERVAL=30` is set — without it files dropped on
+the share are never picked up.
+
+### The AI helpers
+
+Both talk to the in-cluster OmniRoute router (the `omniroute` app in
+`default`, `http://omniroute.default.svc.cluster.local:20128/v1`), so no
+provider credential is copied into a third app:
+
+| App             | Provider env                             | Model env      |
+| --------------- | ---------------------------------------- | -------------- |
+| `paperless-ai`  | `AI_PROVIDER=custom`, `CUSTOM_BASE_URL`  | `CUSTOM_MODEL` |
+| `paperless-gpt` | `LLM_PROVIDER=openai`, `OPENAI_BASE_URL` | `LLM_MODEL`    |
+
+The model is `strata/qwen4-35b-a3b-gsq-rco-iq3_xxs`, hardcoded in both
+HelmReleases. Change it in both if OmniRoute's catalogue changes.
+`paperless-gpt` also has `OCR_PROVIDER=llm` with the same model as its vision
+model; if that model cannot see images, set `OCR_PROVIDER` in its UI to
+something else rather than letting OCR jobs fail.
+
+Both are configured mostly in their own web UI, which stores settings in
+`/app/data` (paperless-ai) and `/app/config` + `/app/db` (paperless-gpt), not in
+Git. What is in Git is the endpoint, the model and the two secrets below.
+
+### Secrets
+
+Nine Bitwarden keys, all in the project:
+
+| Key                           | Used by                     | Notes                                    |
+| ----------------------------- | --------------------------- | ---------------------------------------- |
+| `PAPERLESS_SECRET_KEY`        | paperless-ngx               | Django secret                            |
+| `PAPERLESS_ADMIN_PASSWORD`    | paperless-ngx               | superuser `admin`, created at start      |
+| `PAPERLESS_DB_USERNAME`       | postgres                    | `paperless`                              |
+| `PAPERLESS_DB_PASSWORD`       | postgres                    |                                          |
+| `PAPERLESS_DB_DATABASE_NAME`  | postgres                    | `paperless`                              |
+| `PAPERLESS_REDIS_PASSWORD`    | valkey                      | `requirepass`                            |
+| `PAPERLESS_REDIS_URL`         | paperless-ngx               | `redis://:<same password>@valkey:6379`   |
+| `PAPERLESS_AI_ADMIN_PASSWORD` | paperless-ai                | login `admin`, created at start          |
+| `PAPERLESS_API_TOKEN`         | paperless-ai, paperless-gpt | **created in paperless-ngx** — see below |
+| `PAPERLESS_LLM_API_KEY`       | paperless-ai, paperless-gpt | **created in OmniRoute** — see below     |
+
+`PAPERLESS_REDIS_URL` repeats the password on purpose: the app-template chart
+sorts env vars by name, and Kubernetes only expands `$(VAR)` from vars declared
+_earlier_ in the list, so `PAPERLESS_REDIS` cannot be built from a separate
+password variable.
+
+**The stack comes up in three steps**, like Immich's API keys:
+
+1. render, push, and log in at `https://paperless.oort.eu.org` as `admin` with
+   `PAPERLESS_ADMIN_PASSWORD`; create an API token under
+   _Settings → API tokens_;
+2. create an API key in the OmniRoute UI for these two apps;
+3. put both values into Bitwarden:
+
+    ```sh
+    export BWS_ACCESS_TOKEN=<machine-account token, see cluster.toml>
+    mise exec -- bws secret create PAPERLESS_API_TOKEN '<token>' <project-id>
+    mise exec -- bws secret create PAPERLESS_LLM_API_KEY '<key>' <project-id>
+    kubectl -n paperless annotate externalsecret paperless-ai force-sync=$(date +%s) --overwrite
+    kubectl -n paperless annotate externalsecret paperless-gpt force-sync=$(date +%s) --overwrite
+    ```
+
+Until step 3 the two wrappers start but return 401 from paperless and from the
+LLM; they do not crash.
+
+### Why paperless-ngx runs as root
+
+It boots as root, s6 rewrites the `paperless` account to `USERMAP_UID/GID` and
+`s6-setuidgid` drops to it, so the pod needs `CHOWN`/`FOWNER`/`DAC_OVERRIDE`/
+`SETUID`/`SETGID` and a writable root filesystem. Upstream cannot run it rootless
+_at all_ once `PAPERLESS_OCR_LANGUAGES` is set: `init-tesseract-langs` runs
+`apt-get install tesseract-ocr-rus` at start. Russian documents need that pack
+(the image ships eng/deu/fra/ita/spa), so the trade is deliberate. Remove
+`PAPERLESS_OCR_LANGUAGES` (and `PAPERLESS_OCR_LANGUAGE: rus+eng`) to run it
+rootless with a read-only root.
+
+### Office documents
+
+DOCX/ODT/XLSX/PPTX cannot be parsed by paperless itself: it sends them to Apache
+Tika, which hands anything it cannot read to Gotenberg (LibreOffice). Both run as
+sidecars in the `paperless-ngx` pod and are addressed over loopback
+(`localhost:9998`, `localhost:3000`). PDFs, TIFF and images do not use them.
 
 ## Puppet-free node management
 
