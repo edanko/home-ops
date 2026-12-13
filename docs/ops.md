@@ -247,7 +247,7 @@ already pulled is not downloaded again.
 - Bitwarden key names are project-wide unique. Current keys:
   `CLOUDFLARE_API_TOKEN`, `TOWONEL_INVITE_TOKEN`, the six `IMMICH_*` keys
   listed under [Immich](#immich), the four `OMNIROUTE_*` keys, the two
-  `GRAFANA_*` keys, and the nine `PAPERLESS_*` keys listed under
+  `GRAFANA_*` keys, and the ten `PAPERLESS_*` keys listed under
   [Paperless](#paperless).
 - Self-hosting Bitwarden later only changes `api_url`, `identity_url` and the
   IDs; every `ExternalSecret` keeps the store name.
@@ -468,7 +468,7 @@ Git. What is in Git is the endpoint, the model and the two secrets below.
 
 ### Secrets
 
-Nine Bitwarden keys, all in the project:
+Ten Bitwarden keys, all in the project:
 
 | Key                           | Used by                     | Notes                                    |
 | ----------------------------- | --------------------------- | ---------------------------------------- |
@@ -504,8 +504,8 @@ password variable.
     kubectl -n paperless annotate externalsecret paperless-gpt force-sync=$(date +%s) --overwrite
     ```
 
-Until step 3 the two wrappers start but return 401 from paperless and from the
-LLM; they do not crash.
+Until step 3 the two keys hold a `REPLACE_ME_*` placeholder, so the wrappers
+start but return 401 from paperless and from the LLM; they do not crash.
 
 ### Why paperless-ngx runs as root
 
