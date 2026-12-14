@@ -72,7 +72,7 @@ spec:
               capabilities: { drop: ["ALL"] }
         containers:
           app:
-            image: &img # hbbs and hbbr are the two commands of the one image.
+            image: &img
               repository: docker.io/rustdesk/rustdesk-server
               # renovate: datasource=docker depName=docker.io/rustdesk/rustdesk-server
               tag: 1.1.16
