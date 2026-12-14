@@ -52,7 +52,6 @@ spec:
                   printf '%s' "$RUSTDESK_SERVER_PUBLIC_KEY" > /data/id_ed25519.pub
                   chmod 600 /data/id_ed25519
                 fi
-                chown -R 0:0 /data
             env: &seed-env
               RUSTDESK_SERVER_KEY:
                 valueFrom:
