@@ -36,7 +36,7 @@ data:
 
       - name: OmniRoute
         group: Apps
-        url: http://omniroute.default.svc.cluster.local:20128/healthz
+        url: http://omniroute.ai.svc.cluster.local:20128/healthz
         interval: 1m
         conditions:
           - "[STATUS] == 200"

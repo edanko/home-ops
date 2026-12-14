@@ -6,7 +6,7 @@ metadata:
 spec:
   interval: 1h
   patches: []
-  path: ./kubernetes/apps/default/omniroute/app
+  path: ./kubernetes/apps/ai/omniroute/app
   postBuild:
     substituteFrom:
       - name: cluster-secrets
@@ -15,7 +15,7 @@ spec:
   sourceRef:
     kind: ExternalArtifact
     name: omniroute
-  targetNamespace: default
+  targetNamespace: ai
   dependsOn:
     - name: bitwarden-store
       namespace: external-secrets

@@ -542,7 +542,7 @@ the share are never picked up.
 ### The AI helpers
 
 Both talk to the in-cluster OmniRoute router (the `omniroute` app in
-`default`, `http://omniroute.default.svc.cluster.local:20128/v1`), so no
+`ai`, `http://omniroute.ai.svc.cluster.local:20128/v1`), so no
 provider credential is copied into a third app:
 
 | App             | Provider env                             | Model env      |
