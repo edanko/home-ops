@@ -696,8 +696,15 @@ is re-seeded from Bitwarden and clients keep their IDs.
 have to be typed on every machine. It builds nothing itself: it dispatches a
 GitHub Actions workflow in its own fork of
 [bryangerlach/rdgen](https://github.com/bryangerlach/rdgen), and the runner
-posts the zip back to `https://rdgen.<domain>/save_custom_client`. That is why
-it is public and why it needs a PAT.
+posts the zip back to `https://rdgen.<domain>/save_custom_client`. That callback
+is why it needs a PAT.
+
+**It is LAN only** — the route has no `envoy-towonel` parent, so the tunnel
+answers 404 for `rdgen.<domain>`. The consequence is deliberate: a GitHub-hosted
+runner cannot reach the callback either, so a build stays pending unless the
+runner is on the LAN (a self-hosted runner) or the public parent is added back
+for the duration of a build. The page itself is reachable from the LAN at
+`https://rdgen.<domain>`; the tunnel is not in its path.
 
 One-time setup, once per fork:
 
@@ -708,7 +715,8 @@ One-time setup, once per fork:
    builds fail).
 3. In the fork: enable Actions, add repository secrets `GENURL`
    (`https://rdgen.<domain>`) and `ZIP_PASSWORD` (same value as
-   `RDGEN_ZIP_PASSWORD`).
+   `RDGEN_ZIP_PASSWORD`). `GENURL` is the LAN name; for a self-hosted runner
+   that has no path to it, use a URL it can reach instead.
 4. The upstream image is amd64-only and both nodes are arm64, so the fork also
    publishes an arm64 image: `.github/workflows/container.yaml` pushes
    `ghcr.io/<you>/rdgen:latest` on every push to `master`. The HelmRelease
