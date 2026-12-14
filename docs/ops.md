@@ -192,13 +192,27 @@ internet ──▶ edge-nl / 45.144.154.121  (1 Gbps)
   (`[addons.towonel].tcp_services` / `.udp_services`): the edge listens on the
   declared port and forwards bytes unchanged, which is how RustDesk reaches
   the cluster without a port forward. The containers therefore run with
-  `--network host` (see [RustDesk](#rustdesk)).
+  `--network host` (see [RustDesk](#rustdesk)). That also means every listener
+  inside the container is now a host listener, so the two metrics endpoints are
+  bound to loopback explicitly (`TOWONEL_EDGE_HEALTH_LISTEN_ADDR=127.0.0.1:9090`
+  and `TOWONEL_HUB_HEALTH_LISTEN_ADDR=127.0.0.1:9091`); port 9091 defaults to
+  `0.0.0.0` and would otherwise be public.
 - The agent's SNI list comes from `[addons.towonel].hostnames` in
   `cluster.toml` plus `oort.eu.org`, `*.oort.eu.org` and `external.oort.eu.org`.
 - The hub only serves patterns granted to the invite. A pattern missing there
   makes the agent log `hostname_not_owned` and the hostname fail while the
   deployment still looks healthy.
 - The invite token is the Bitwarden secret `TOWONEL_INVITE_TOKEN`.
+- Caddy's certificate store is pinned to the data volume
+  (`storage file_system /data/caddy` in the hub Caddyfile). Its default lives
+  under `HOME`, which is ephemeral in the container, so every hub restart used
+  to re-obtain a certificate for the hub name. Let's Encrypt allows **5
+  certificates per exact identifier per week**; after a few restarts that quota
+  is gone (`HTTP 429 ... retry after <date>`), the hub name serves no
+  certificate until it resets, and `/v1/health` plus agent bootstrap fail with
+  `TLSV1_ALERT_INTERNAL_ERROR` while every app hostname keeps working (they use
+  the cluster's wildcard). With the store persisted, a restart re-uses the
+  issued certificate instead of renewing it.
 - Wildcards match **one** label: `*.oort.eu.org` does not cover
   `a.b.oort.eu.org`.
 

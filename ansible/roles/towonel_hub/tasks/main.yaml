@@ -84,6 +84,21 @@
     enabled: true
     state: started
 
+# The hub serves the tunnel hostname; a host firewall must not drop the raw
+# TCP/UDP services the agent declares. edge-spb runs without ufw today.
+- name: Check for ufw
+  ansible.builtin.stat:
+    path: /usr/sbin/ufw
+  register: towonel_hub_ufw
+
+- name: Allow the edge ports through ufw
+  when: towonel_hub_ufw.stat.exists
+  community.general.ufw:
+    rule: allow
+    port: "{{ item.port }}"
+    proto: "{{ item.proto }}"
+  loop: "{{ [{'port': '80', 'proto': 'tcp'}, {'port': '443', 'proto': 'tcp'}, {'port': '51820', 'proto': 'udp'}] + towonel_raw_ports }}"
+
 # Handlers restart at the end of the play by default, which would leave this
 # probe validating the old container. Run them first.
 - name: Apply the pending hub restart

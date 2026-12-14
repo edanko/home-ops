@@ -95,8 +95,4 @@
     rule: allow
     port: "{{ item.port }}"
     proto: "{{ item.proto }}"
-  loop:
-    - port: "443"
-      proto: tcp
-    - port: "{{ towonel_edge_iroh_port }}"
-      proto: udp
+  loop: "{{ [{'port': '443', 'proto': 'tcp'}, {'port': towonel_edge_iroh_port, 'proto': 'udp'}] + towonel_raw_ports }}"

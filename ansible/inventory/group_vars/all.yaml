@@ -9,6 +9,14 @@ towonel_version: "1.16.0"
 towonel_link_psk: "{{ lookup('file', inventory_dir + '/../../.private/towonel-hub-link.psk') | trim }}"
 towonel_hub_link_port: 51444
 
+# Raw TCP/UDP ports the towonel agent declares in cluster.toml
+# ([addons.towonel].tcp_services / .udp_services). The edge opens each listener
+# itself, so nothing here creates them; this list only lets them through a host
+# firewall. Keep it a superset of the ports that are declared.
+towonel_raw_ports:
+  - { port: "21115:21119", proto: tcp }
+  - { port: "21116", proto: udp }
+
 # WireGuard overlay for the hub<->edge control link. towonel's link is plain TCP
 # with a PSK, which is fine on a private network and not on the public internet.
 # The link binds to the hub's overlay address, so its port is never exposed.

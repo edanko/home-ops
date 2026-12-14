@@ -1,6 +1,11 @@
 {
 	admin off
 	email {{ towonel_hub_acme_email }}
+	# Keep issued certificates in the data volume. Caddy's default store is
+	# under HOME, which is ephemeral in this container: every restart would
+	# re-obtain a certificate for the hub name and burn Let's Encrypt's
+	# 5-per-week limit for that exact identifier.
+	storage file_system /data/caddy
 
 	# L4 SNI demux on :443. The hub's own ACME only validates on 443, which
 	# the edge owns, so its name is routed to Caddy's TLS listener instead.

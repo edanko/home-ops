@@ -20,6 +20,8 @@ ExecStart=/usr/bin/docker run --rm --name {{ towonel_edge_container_name }} \
   -v {{ towonel_edge_volume }}:/data \
   -e TOWONEL_HUB_ENABLED=false \
   -e TOWONEL_EDGE_ENABLED=true \
+  # Health and metrics are Prometheus scrapes, not public API.
+  -e TOWONEL_EDGE_HEALTH_LISTEN_ADDR=127.0.0.1:9090 \
   -e TOWONEL_EDGE_HUB_LINK_ADDR={{ towonel_edge_hub_link_addr }} \
   -e TOWONEL_EDGE_HUB_LINK_PSK \
   -e TOWONEL_EDGE_ADVERTISED_ADDRESSES={{ towonel_edge_advertised_addresses }} \
