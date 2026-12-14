@@ -1,0 +1,18 @@
+---
+# Scrape the in-cluster agents' /metrics through the existing ClusterIP
+# Service. The endpoint is unauthenticated HTTP, so it stays cluster-internal:
+# no HTTPRoute points at it and Prometheus in o11y is the only scraper.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: towonel-agent
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: towonel-agent
+      app.kubernetes.io/instance: towonel-agent
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s

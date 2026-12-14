@@ -197,6 +197,13 @@ internet ──▶ edge-nl / 45.144.154.121  (1 Gbps)
   bound to loopback explicitly (`TOWONEL_EDGE_HEALTH_LISTEN_ADDR=127.0.0.1:9090`
   and `TOWONEL_HUB_HEALTH_LISTEN_ADDR=127.0.0.1:9091`); port 9091 defaults to
   `0.0.0.0` and would otherwise be public.
+- **Metrics.** The in-cluster agent serves `/metrics` on its ClusterIP
+  Service (`towonel-agent:9090`). Prometheus in `o11y` scrapes every agent
+  replica through the `ServiceMonitor/towonel-agent` in `network`, and the
+  `Towonel Agent` Grafana dashboard is provisioned from the add-on's
+  ConfigMap (label `grafana_dashboard: "1"`). No HTTPRoute points at the
+  endpoint. The hub and the two edges on the VPSes keep their `/metrics` on
+  loopback only and are not scraped.
 - The agent's SNI list comes from `[addons.towonel].hostnames` in
   `cluster.toml` plus `oort.eu.org`, `*.oort.eu.org` and `external.oort.eu.org`.
 - The hub only serves patterns granted to the invite. A pattern missing there

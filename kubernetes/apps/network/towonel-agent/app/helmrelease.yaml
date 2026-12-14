@@ -71,5 +71,5 @@ spec:
       app:
         controller: towonel-agent
         ports:
-          http:
+          metrics:
             port: *port
