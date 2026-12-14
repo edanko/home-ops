@@ -63,6 +63,8 @@
             "hub_host": "",
             "hub_ip": null,
             "hostnames": [],
+            "tcp_services": [],
+            "udp_services": [],
             "agent_tag": "1.16.0"
           }
         },
@@ -608,6 +610,45 @@
       "title": "PiholeDns",
       "type": "object"
     },
+    "RawService": {
+      "additionalProperties": false,
+      "description": "One raw TCP or UDP service: forward ``origin`` to ``listen_port`` on\nevery edge. Unlike an HTTP service there is no hostname, so clients reach\nit at the edge's address and the port, not at a name in the certificate.",
+      "properties": {
+        "name": {
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "origin": {
+          "pattern": "^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?:[0-9]{1,5}$",
+          "title": "Origin",
+          "type": "string"
+        },
+        "listen_port": {
+          "maximum": 65535,
+          "minimum": 1024,
+          "title": "Listen Port",
+          "type": "integer"
+        },
+        "idle_timeout_secs": {
+          "anyOf": [
+            {
+              "maximum": 3600,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Idle Timeout Secs"
+        }
+      },
+      "required": ["name", "origin", "listen_port"],
+      "title": "RawService",
+      "type": "object"
+    },
     "Repository": {
       "additionalProperties": false,
       "properties": {
@@ -718,6 +759,20 @@
             "type": "string"
           },
           "title": "Hostnames",
+          "type": "array"
+        },
+        "tcp_services": {
+          "items": {
+            "$ref": "#/$defs/RawService"
+          },
+          "title": "Tcp Services",
+          "type": "array"
+        },
+        "udp_services": {
+          "items": {
+            "$ref": "#/$defs/RawService"
+          },
+          "title": "Udp Services",
           "type": "array"
         },
         "agent_tag": {
@@ -840,7 +895,9 @@
           "enabled": false,
           "hostnames": [],
           "hub_host": "",
-          "hub_ip": null
+          "hub_ip": null,
+          "tcp_services": [],
+          "udp_services": []
         },
         "unifi-dns": {
           "api_key": "",

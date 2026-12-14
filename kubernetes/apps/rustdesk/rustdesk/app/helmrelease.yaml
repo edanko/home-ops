@@ -1,0 +1,204 @@
+---
+# RustDesk server, the self-hosted ID/rendezvous server (hbbs) and relay
+# (hbbr). Clients reach it at the tunnel hostname with the same ports they use
+# for any RustDesk server — the edge forwards those raw TCP/UDP ports to the
+# Services below (see [addons.towonel]).tcp_services/.udp_services).
+#
+# The server identifies itself with the Ed25519 keypair in /root. It is seeded
+# once from Bitwarden so every client already configured against the NAS keeps
+# working; the init container never overwrites it for that reason.
+#
+# Storage: `local-path`, pinned to one node, because SQLite (the peer database
+# hbbs keeps next to the key) needs local POSIX locking — the same trade-off as
+# the Postgres instances in this repo (docs/ops.md#immich). Only the entry is
+# lost with the node: the key is in Bitwarden and clients re-register, so the
+# volume is a convenience, not the source of truth.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: rustdesk
+spec:
+  chart:
+    kind: OCIRepository
+    spec:
+      url: oci://ghcr.io/bjw-s-labs/helm/app-template
+      ref:
+        tag: 5.3.0
+  interval: 1h
+  timeout: 15m
+  values:
+    controllers:
+      hbbs:
+        strategy: Recreate
+        annotations:
+          reloader.stakater.com/auto: "true"
+        initContainers:
+          seed-key:
+            image: &busybox
+              repository: docker.io/library/busybox
+              # renovate: datasource=docker depName=docker.io/library/busybox
+              tag: 1.37.0
+            command: &seed-command
+              - sh
+              - -ec
+              - |
+                # hbbs reads ./id_ed25519 from its working directory and would
+                # generate a new pair if it is missing; hbbr validates clients
+                # with the same key. Write ours once and then leave it alone.
+                if [ ! -s /data/id_ed25519 ]; then
+                  printf '%s' "$RUSTDESK_SERVER_KEY" > /data/id_ed25519
+                  printf '%s' "$RUSTDESK_SERVER_PUBLIC_KEY" > /data/id_ed25519.pub
+                  chmod 600 /data/id_ed25519
+                fi
+                chown -R 0:0 /data
+            env: &seed-env
+              RUSTDESK_SERVER_KEY:
+                valueFrom:
+                  secretKeyRef:
+                    name: rustdesk-secret
+                    key: RUSTDESK_SERVER_KEY
+              RUSTDESK_SERVER_PUBLIC_KEY:
+                valueFrom:
+                  secretKeyRef:
+                    name: rustdesk-secret
+                    key: RUSTDESK_SERVER_PUBLIC_KEY
+            resources:
+              requests:
+                cpu: 5m
+              limits:
+                memory: 16Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
+        containers:
+          app:
+            image: &img # hbbs and hbbr are the two commands of the one image.
+              repository: docker.io/rustdesk/rustdesk-server
+              # renovate: datasource=docker depName=docker.io/rustdesk/rustdesk-server
+              tag: 1.1.16
+            command: ["hbbs"]
+            probes:
+              liveness: &hbbs-probes
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 21116
+                  initialDelaySeconds: 0
+                  periodSeconds: 10
+                  timeoutSeconds: 1
+                  failureThreshold: 6
+              readiness: *hbbs-probes
+            resources:
+              requests:
+                cpu: 10m
+              limits:
+                memory: 256Mi
+            securityContext: &sc
+              allowPrivilegeEscalation: false
+              # The image is `FROM scratch`: it writes only under its working
+              # directory (/root, the volume) and .config beside it.
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
+      hbbr:
+        strategy: Recreate
+        annotations:
+          reloader.stakater.com/auto: "true"
+        initContainers:
+          seed-key:
+            image: *busybox
+            command: *seed-command
+            env: *seed-env
+            resources:
+              requests:
+                cpu: 5m
+              limits:
+                memory: 16Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
+        containers:
+          app:
+            image: *img
+            command: ["hbbr"]
+            probes:
+              liveness: &hbbr-probes
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 21117
+                  initialDelaySeconds: 0
+                  periodSeconds: 10
+                  timeoutSeconds: 1
+                  failureThreshold: 6
+              readiness: *hbbr-probes
+            resources:
+              requests:
+                cpu: 10m
+              limits:
+                memory: 256Mi
+            securityContext: *sc
+    defaultPodOptions:
+      enableServiceLinks: false
+      # One node only: the database volume is local and ReadWriteOnce, and the
+      # two pods share it.
+      nodeSelector:
+        kubernetes.io/hostname: orangepi-5
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+    service:
+      hbbs:
+        controller: hbbs
+        ports:
+          # NAT-type test, the ID/rendezvous socket and the web-client socket.
+          nat-test:
+            port: 21115
+            protocol: TCP
+          id:
+            port: 21116
+            protocol: TCP
+          id-udp:
+            port: 21116
+            protocol: UDP
+          ws:
+            port: 21118
+            protocol: TCP
+      hbbr:
+        controller: hbbr
+        ports:
+          relay:
+            port: 21117
+            protocol: TCP
+          ws:
+            port: 21119
+            protocol: TCP
+    persistence:
+      data:
+        type: persistentVolumeClaim
+        storageClass: local-path
+        accessMode: ReadWriteOnce
+        size: 1Gi
+        advancedMounts:
+          hbbs:
+            seed-key:
+              - path: /data
+            app:
+              - path: /root
+          hbbr:
+            seed-key:
+              - path: /data
+            app:
+              - path: /root
+      tmp:
+        type: emptyDir
+        advancedMounts:
+          hbbs:
+            app:
+              - path: /tmp
+          hbbr:
+            app:
+              - path: /tmp

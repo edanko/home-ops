@@ -29,8 +29,20 @@ spec:
               TOWONEL_AGENT_HEALTH_LISTEN_ADDR: 0.0.0.0:9090
               # Each entry tells the edge which SNI values belong to this
               # tenant. Wildcards match one label only.
-              # Built as JSON so quotes in hostnames cannot break the list.
-              TOWONEL_AGENT_SERVICES: #{ towonel_services(towonel_hostnames(addons.towonel.hostnames, domain.name)) | tojson }#
+              # Built as JSON so quotes in hostnames cannot break the list, and
+              # emitted single-quoted: the helper already returns a JSON string,
+              # so `| tojson` would double-encode it into a different (but
+              # equivalent) YAML scalar and change this file on every render.
+              TOWONEL_AGENT_SERVICES: '#{ towonel_services(towonel_hostnames(addons.towonel.hostnames, domain.name)) }#'
+              #% if addons.towonel.tcp_services %#
+              # Raw TCP services: the edge listens on the declared port and
+              # forwards bytes unchanged to the origin. No hostname, so no SNI
+              # and no certificate — clients use the edge address and port.
+              TOWONEL_AGENT_TCP_SERVICES: '#{ towonel_tcp_services(addons.towonel.tcp_services) }#'
+              #% endif %#
+              #% if addons.towonel.udp_services %#
+              TOWONEL_AGENT_UDP_SERVICES: '#{ towonel_udp_services(addons.towonel.udp_services) }#'
+              #% endif %#
               TOWONEL_INVITE_TOKEN:
                 valueFrom:
                   secretKeyRef:

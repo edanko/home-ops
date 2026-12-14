@@ -1,0 +1,168 @@
+---
+# rdgen: the custom RustDesk client generator. It embeds the server address and
+# public key into a client, so nobody has to type the key on every machine.
+#
+# The heavy lifting is not done here: the app triggers a GitHub Actions
+# workflow in its own fork of bryangerlach/rdgen, whose runner builds the
+# client and posts the zip back to /save_custom_client. That is why it needs a
+# fine-grained PAT (RDGEN_GITHUB_TOKEN) and why it must be reachable from
+# GitHub's runners, i.e. public through the tunnel.
+#
+# The upstream image is amd64-only and both nodes are arm64, so this deployment
+# runs the arm64 build published by the fork's `.github/workflows/container.yaml`
+# (see docs/ops.md#rustdesk). To rebuild: push to the fork's master, or run the
+# `container` workflow by hand.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: rdgen
+spec:
+  chart:
+    kind: OCIRepository
+    spec:
+      url: oci://ghcr.io/bjw-s-labs/helm/app-template
+      ref:
+        tag: 5.3.0
+  interval: 1h
+  timeout: 15m
+  values:
+    controllers:
+      rdgen:
+        strategy: Recreate
+        annotations:
+          reloader.stakater.com/auto: "true"
+        containers:
+          app:
+            image:
+              repository: ghcr.io/edanko/rdgen
+              # Built from the fork by .github/workflows/container.yaml.
+              tag: latest
+            env:
+              TZ: Europe/Moscow
+              # Django's signing key. Rotating it only invalidates in-flight
+              # sessions, of which there are none worth keeping.
+              SECRET_KEY:
+                valueFrom:
+                  secretKeyRef:
+                    name: rdgen-secret
+                    key: RDGEN_SECRET_KEY
+              # The fork the workflow runs in, and the PAT that can dispatch it.
+              GHUSER: edanko
+              REPONAME: rdgen
+              GHBRANCH: master
+              GHBEARER:
+                valueFrom:
+                  secretKeyRef:
+                    name: rdgen-secret
+                    key: RDGEN_GITHUB_TOKEN
+              # What the runner uses to find this server and to unzip the result.
+              # GENURL must equal the fork's GENURL repository secret.
+              GENURL: "https://rdgen.${SECRET_DOMAIN}"
+              PROTOCOL: https
+              ZIP_PASSWORD:
+                valueFrom:
+                  secretKeyRef:
+                    name: rdgen-secret
+                    key: RDGEN_ZIP_PASSWORD
+              LOG_FORMAT: json
+            probes:
+              # The image's own HEALTHCHECK: gunicorn answers / once it is up.
+              liveness: &probes
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /
+                    port: &port 8000
+                  initialDelaySeconds: 10
+                  periodSeconds: 15
+                  timeoutSeconds: 5
+                  failureThreshold: 6
+              readiness: *probes
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /
+                    port: *port
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 30
+            resources:
+              requests:
+                cpu: 50m
+                memory: 256Mi
+              limits:
+                # gunicorn preloads, then forks 8 workers that share the
+                # resident pages; the per-request Python work is small.
+                memory: 1Gi
+            securityContext:
+              allowPrivilegeEscalation: false
+              # Django writes db.sqlite3 (WAL sidecars included) next to the
+              # code, and the builder leaves uploads under ./exe and ./temp_zips,
+              # so the root filesystem cannot be read-only. The image runs as
+              # the non-root `user` it creates.
+              readOnlyRootFilesystem: false
+              capabilities: { drop: ["ALL"] }
+    defaultPodOptions:
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+    service:
+      app:
+        controller: rdgen
+        ports:
+          http:
+            port: *port
+    route:
+      app:
+        annotations:
+          gethomepage.dev/enabled: "true"
+          gethomepage.dev/name: "rdgen"
+          gethomepage.dev/group: "Remote"
+          gethomepage.dev/description: "RustDesk custom client generator"
+          gethomepage.dev/icon: "mdi-microsoft-windows"
+        hostnames:
+          - rdgen.${SECRET_DOMAIN}
+        parentRefs:
+          #% if 'towonel' in addons %#
+          # GitHub's runners reach this over the public tunnel.
+          - name: envoy-towonel
+            namespace: network
+            sectionName: https
+          #% endif %#
+          - name: envoy-#{ 'external' if gateways.external else 'internal' }#
+            namespace: network
+            sectionName: https
+    persistence:
+      exe:
+        type: emptyDir
+        advancedMounts:
+          rdgen:
+            app:
+              - path: /opt/rdgen/exe
+      png:
+        type: emptyDir
+        advancedMounts:
+          rdgen:
+            app:
+              - path: /opt/rdgen/png
+      temp-zips:
+        type: emptyDir
+        advancedMounts:
+          rdgen:
+            app:
+              - path: /opt/rdgen/temp_zips
+      media:
+        type: emptyDir
+        advancedMounts:
+          rdgen:
+            app:
+              - path: /opt/rdgen/media

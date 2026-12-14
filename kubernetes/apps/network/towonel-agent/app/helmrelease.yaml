@@ -29,8 +29,16 @@ spec:
               TOWONEL_AGENT_HEALTH_LISTEN_ADDR: 0.0.0.0:9090
               # Each entry tells the edge which SNI values belong to this
               # tenant. Wildcards match one label only.
-              # Built as JSON so quotes in hostnames cannot break the list.
+              # Built as JSON so quotes in hostnames cannot break the list, and
+              # emitted single-quoted: the helper already returns a JSON string,
+              # so `| tojson` would double-encode it into a different (but
+              # equivalent) YAML scalar and change this file on every render.
               TOWONEL_AGENT_SERVICES: '[{"hostname":"oort.eu.org","origin":"envoy-towonel.network.svc.cluster.local:443","proxy_protocol":"v2"},{"hostname":"*.oort.eu.org","origin":"envoy-towonel.network.svc.cluster.local:443","proxy_protocol":"v2"},{"hostname":"external.oort.eu.org","origin":"envoy-towonel.network.svc.cluster.local:443","proxy_protocol":"v2"}]'
+              # Raw TCP services: the edge listens on the declared port and
+              # forwards bytes unchanged to the origin. No hostname, so no SNI
+              # and no certificate — clients use the edge address and port.
+              TOWONEL_AGENT_TCP_SERVICES: '[{"name":"rustdesk-nat-test","origin":"rustdesk-hbbs.rustdesk.svc.cluster.local:21115","listen_port":21115},{"name":"rustdesk-id","origin":"rustdesk-hbbs.rustdesk.svc.cluster.local:21116","listen_port":21116},{"name":"rustdesk-relay","origin":"rustdesk-hbbr.rustdesk.svc.cluster.local:21117","listen_port":21117},{"name":"rustdesk-hbbs-ws","origin":"rustdesk-hbbs.rustdesk.svc.cluster.local:21118","listen_port":21118},{"name":"rustdesk-hbbr-ws","origin":"rustdesk-hbbr.rustdesk.svc.cluster.local:21119","listen_port":21119}]'
+              TOWONEL_AGENT_UDP_SERVICES: '[{"name":"rustdesk-id","origin":"rustdesk-hbbs.rustdesk.svc.cluster.local:21116","listen_port":21116}]'
               TOWONEL_INVITE_TOKEN:
                 valueFrom:
                   secretKeyRef:

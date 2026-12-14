@@ -16,7 +16,7 @@ Day-2 guide for this cluster. For how it was built, see
 | Secrets            | External Secrets Operator 0.20.4 + Bitwarden Secrets Manager                    |
 | GitOps             | Flux (flux-operator 0.64.0) from `github.com/edanko/home-ops`                   |
 | Git trigger        | GitHub push webhook → `flux-webhook.oort.eu.org` (no polling wait)              |
-| Public path        | Towonel tunnel via the `edge-spb` VPS                                           |
+| Public path        | Towonel tunnel via `edge-spb` (100 Mbps) and `edge-nl` (1 Gbps)                 |
 
 Addresses: API VIP `.110`, `envoy-internal` `.111`, `envoy-external` `.112`,
 `k8s-gateway` `.113`. Cilium announces the VIPs with L2; the OpenWrt router
@@ -161,11 +161,18 @@ published gateway status addresses, which are a private LAN IP for
 
 ## Public access: Towonel
 
+One hub, two edges. The agent dials every edge, and each edge forwards the raw
+TLS stream to whichever agent session it holds.
+
 ```text
-internet ──▶ edge-spb / 31.77.169.193  (tunnel.oort.eu.org)
+internet ──▶ edge-spb / 31.77.169.193  (100 Mbps)
               ├─ Caddy :443   SNI demux, PROXY v2
-              └─ towonel edge :4443
+              └─ towonel hub+edge :4443
                      │ QUIC :51820/udp
+internet ──▶ edge-nl / 45.144.154.121  (1 Gbps)
+              └─ towonel edge :443
+                     │ QUIC :51820/udp
+                     │ TCP :51444 over wg0 (10.99.0.0/24)
                      ▼
               towonel-agent (network, 2 replicas)
                      │ PROXY v2
@@ -181,6 +188,11 @@ internet ──▶ edge-spb / 31.77.169.193  (tunnel.oort.eu.org)
   not close that port again.
 - TLS terminates in the cluster with a Let's Encrypt certificate issued by
   `cert-manager` (Cloudflare DNS-01). The VPS never sees plaintext.
+- **Not everything is HTTP.** The agent also declares raw TCP and UDP services
+  (`[addons.towonel].tcp_services` / `.udp_services`): the edge listens on the
+  declared port and forwards bytes unchanged, which is how RustDesk reaches
+  the cluster without a port forward. The containers therefore run with
+  `--network host` (see [RustDesk](#rustdesk)).
 - The agent's SNI list comes from `[addons.towonel].hostnames` in
   `cluster.toml` plus `oort.eu.org`, `*.oort.eu.org` and `external.oort.eu.org`.
 - The hub only serves patterns granted to the invite. A pattern missing there
@@ -189,6 +201,37 @@ internet ──▶ edge-spb / 31.77.169.193  (tunnel.oort.eu.org)
 - The invite token is the Bitwarden secret `TOWONEL_INVITE_TOKEN`.
 - Wildcards match **one** label: `*.oort.eu.org` does not cover
   `a.b.oort.eu.org`.
+
+### Federation: the second edge
+
+`edge-nl` is an **edge-only** node: no hub, no invite database, just `:443` and
+its QUIC listener. It authenticates to the hub with the link PSK, receives the
+route table, and registers its iroh endpoint, so `POST /v1/bootstrap` hands
+agents the union of both edges.
+
+- Managed by `ansible/playbooks/edge.yaml`; the hub side is
+  `ansible/playbooks/vps.yaml`. See [ansible/README.md](../ansible/README.md).
+- The link is plain TCP with a PSK, so it rides a **WireGuard overlay**
+  (`wg0`, `10.99.0.0/24`). The hub publishes `:51444` on `10.99.0.1` only, so
+  the port is closed on the public interface; both ends were verified with
+  `wg show`. Managed by `ansible/roles/wireguard_link`.
+- `edge-nl` used to front an old 3x-ui install with nginx on :443, which the
+  edge needs. That nginx is stopped and the 3x-ui install (its own
+  `x-ui.sh uninstall`, the `/opt` data, the nginx site and the `3x-ipl` jail)
+  was removed; the live service there is AmneziaWG on UDP :39743, untouched.
+- **Steering is external.** `*.oort.eu.org` still resolves to `edge-spb`, so
+  clients land there. Publish a separate name (for example `nl.oort.eu.org` →
+  `45.144.154.121`) to use the 1 Gbps box; the wildcard invite and certificate
+  already cover it.
+
+Verify both paths:
+
+```sh
+sudo docker exec -e TOWONEL_HUB_OPERATOR_API_KEY_PATH=/data/operator.key \
+  towonel towonel edge list          # on edge-spb: one line per edge
+curl -s -o /dev/null -w '%{http_code}\n' \
+  --resolve echo.oort.eu.org:443:45.144.154.121 https://echo.oort.eu.org/
+```
 
 ### Expose a new public app
 
@@ -209,6 +252,24 @@ internet ──▶ edge-spb / 31.77.169.193  (tunnel.oort.eu.org)
 
 > Cloudflare's WAF/bot protection is **not** in the path for tunnelled
 > hostnames any more. Add Coraza or similar in Envoy if that is needed.
+
+### Edge hardening
+
+`ansible/playbooks/edge-hardening.yaml` hardens both public VPSes (see
+[ansible/README.md](../ansible/README.md)): security-only unattended upgrades
+with no automatic reboot, a 1 GB swap file on a small host (so the OOM killer
+cannot pick `dockerd`, or apt on the first run), journald caps, a handful of
+sysctl knobs, an sshd drop-in, fail2ban with a recidive jail, and CrowdSec with
+its nftables bouncer.
+
+Two limits are deliberate:
+
+- **CrowdSec CAPI is off.** A community blocklist can flag a residential range,
+  and the tunnel agent dials in from one, so CAPI is left unregistered. The
+  engine still covers SSH; HTTP scenarios have nothing to read, because TLS is
+  passthrough and the edge never sees an HTTP request.
+- **The edge only protects SSH and the shared blocklists.** HTTP-layer
+  protection (the Immich login, a WAF) belongs in Envoy, not on the VPS.
 
 ## Image distribution: Spegel
 
@@ -245,9 +306,10 @@ already pulled is not downloaded again.
 - Only one secret stays in Git: the machine-account access token
   (`kubernetes/apps/external-secrets/bitwarden-store/app/access-token.sops.yaml`).
 - Bitwarden key names are project-wide unique. Current keys:
-  `CLOUDFLARE_API_TOKEN`, `TOWONEL_INVITE_TOKEN`, the six `IMMICH_*` keys
-  listed under [Immich](#immich), the four `OMNIROUTE_*` keys, the two
-  `GRAFANA_*` keys, and the ten `PAPERLESS_*` keys listed under
+  `CLOUDFLARE_API_TOKEN`, `TOWONEL_INVITE_TOKEN`, the two `RUSTDESK_SERVER_*`
+  and three `RDGEN_*` keys listed under [RustDesk](#rustdesk), the six
+  `IMMICH_*` keys listed under [Immich](#immich), the four `OMNIROUTE_*` keys,
+  the two `GRAFANA_*` keys, and the ten `PAPERLESS_*` keys listed under
   [Paperless](#paperless).
 - Self-hosting Bitwarden later only changes `api_url`, `identity_url` and the
   IDs; every `ExternalSecret` keeps the store name.
@@ -397,10 +459,12 @@ implies, and what was done about it:
 - **No proxy-level login wall.** The mobile app authenticates against the API
   itself, so Cloudflare Access or basic auth in front of the whole site breaks
   it. The protections have to be Immich's own: 2FA on the account, long API
-  keys, and rate limiting. Still worth adding, not done yet: an Envoy
-  `SecurityPolicy` rate-limiting `/api/auth/login`, or CrowdSec/fail2ban in
-  front. Geo/IP allowlisting on `envoy-towonel` for this one route is another
-  option if the phone's address ranges are stable enough.
+  keys, and rate limiting. Still worth adding, **not done**: an Envoy
+  `SecurityPolicy` rate-limiting `/api/auth/login`. The edge now runs
+  CrowdSec/fail2ban ([Edge hardening](#edge-hardening)), but TLS is passthrough
+  there, so they only cover SSH. Geo/IP allowlisting on `envoy-towonel` for
+  this one route is another option if the phone's address ranges are stable
+  enough.
 - **`power-tools` and `pet-tagger` are LAN-only.** Both hold an API key,
   `power-tools` also reaches Postgres directly, and `pet-tagger`'s UI has no
   authentication at all. They are on `envoy-external` only and must stay off
@@ -534,6 +598,107 @@ DOCX/ODT/XLSX/PPTX cannot be parsed by paperless itself: it sends them to Apache
 Tika, which hands anything it cannot read to Gotenberg (LibreOffice). Both run as
 sidecars in the `paperless-ngx` pod and are addressed over loopback
 (`localhost:9998`, `localhost:3000`). PDFs, TIFF and images do not use them.
+
+## RustDesk
+
+Remote desktop. It ran as a Docker container on the NAS; the server now runs in
+the cluster as an app under `template/config/kubernetes/apps/rustdesk/`, with
+the same Ed25519 keypair, so clients already configured keep working.
+
+| App        | Image                             | Role                                                           |
+| ---------- | --------------------------------- | -------------------------------------------------------------- |
+| `rustdesk` | `rustdesk/rustdesk-server:1.1.16` | `hbbs` (ID/rendezvous) and `hbbr` (relay), one Deployment each |
+| `rdgen`    | `ghcr.io/edanko/rdgen:latest`     | custom client generator (see below)                            |
+
+### Clients reach it through the tunnel, not a port forward
+
+The home uplink is behind CGNAT, so there is no port to forward. RustDesk is
+not HTTP: hbbs/hbbr speak their own protocol on 21115–21119 TCP and 21116 UDP.
+Towonel carries it as **raw TCP/UDP services** (`[addons.towonel].tcp_services`
+and `.udp_services` in `cluster.toml`). The edge owns the listener on the VPS
+and forwards bytes unchanged to the in-cluster
+`rustdesk-hbbs.rustdesk.svc.cluster.local` / `rustdesk-hbbr...` Services.
+Nothing per service is configured on the VPS.
+
+Point every client at the hub hostname, with the stock ports:
+
+| Setting | Value                                    |
+| ------- | ---------------------------------------- |
+| ID      | `tunnel.oort.eu.org`                     |
+| Relay   | `tunnel.oort.eu.org`                     |
+| Key     | `RUSTDESK_SERVER_PUBLIC_KEY` (Bitwarden) |
+
+LAN clients resolve `tunnel.oort.eu.org` to the VPS (the AdGuard rewrite) and
+take the same path, so there is one configuration to remember everywhere.
+
+The tunnel containers (`ansible/roles/towonel_hub` and `.../towonel_edge`) run
+with `--network host`. The edge opens the declared listen port itself, and
+Docker publishing would DNAT to the container address, which a listener inside
+that netns does not have to bind — so a `-p` mapping per raw service is both
+impossible to write in advance and the wrong shape. Host networking also means
+the hub↔edge control link would sit on the public address if it still bound
+`0.0.0.0`, so it is bound to the WireGuard overlay IP explicitly.
+
+Verify from outside the LAN:
+
+```sh
+nc -zv tunnel.oort.eu.org 21115    # NAT test
+nc -zv tunnel.oort.eu.org 21116    # ID (TCP)
+nc -zv tunnel.oort.eu.org 21117    # relay
+# and the UDP ID socket, which is what NAT traversal needs:
+nmap -sU -p 21116 tunnel.oort.eu.org
+```
+
+### Secrets
+
+Five Bitwarden keys:
+
+| Key                          | Value                    | Notes                                                                         |
+| ---------------------------- | ------------------------ | ----------------------------------------------------------------------------- |
+| `RUSTDESK_SERVER_KEY`        | the NAS `id_ed25519`     | **private**; a new one invalidates every configured client                    |
+| `RUSTDESK_SERVER_PUBLIC_KEY` | the NAS `id_ed25519.pub` | baked into clients                                                            |
+| `RDGEN_SECRET_KEY`           | random hex               | Django signing key                                                            |
+| `RDGEN_ZIP_PASSWORD`         | random hex               | **also** the fork's `ZIP_PASSWORD` repository secret                          |
+| `RDGEN_GITHUB_TOKEN`         | a fine-grained PAT       | Actions write on `edanko/rdgen`; until it is real, rdgen runs but builds fail |
+
+The server's peer database is migrated once from the NAS: deploy, then
+`kubectl -n rustdesk cp <hbbs-pod>:/root/db_v2.sqlite3 - | kubectl -n rustdesk
+exec -i <hbbs-pod> -- sh -c 'cat > /root/db_v2.sqlite3'` — or skip it, in which
+case clients re-register with their existing IDs and only peer notes are lost.
+
+### Storage
+
+`local-path`, pinned to the worker: hbbs keeps its SQLite peer database next to
+the key, and SQLite needs local POSIX locking — the same reason the Postgres
+instances are not on `nfs`. Losing the volume loses the peer table only; the key
+is re-seeded from Bitwarden and clients keep their IDs.
+
+### rdgen
+
+`rdgen` embeds the server address and key into a client, so the key does not
+have to be typed on every machine. It builds nothing itself: it dispatches a
+GitHub Actions workflow in its own fork of
+[bryangerlach/rdgen](https://github.com/bryangerlach/rdgen), and the runner
+posts the zip back to `https://rdgen.<domain>/save_custom_client`. That is why
+it is public and why it needs a PAT.
+
+One-time setup, once per fork:
+
+1. Fork the upstream repository to `<you>/rdgen`.
+2. Create a fine-grained PAT with `Actions: read/write` and
+   `Workflows: read/write` on that fork and store it as `RDGEN_GITHUB_TOKEN`
+   in Bitwarden (a `REPLACE_ME` placeholder is fine until then: the app starts,
+   builds fail).
+3. In the fork: enable Actions, add repository secrets `GENURL`
+   (`https://rdgen.<domain>`) and `ZIP_PASSWORD` (same value as
+   `RDGEN_ZIP_PASSWORD`).
+4. The upstream image is amd64-only and both nodes are arm64, so the fork also
+   publishes an arm64 image: `.github/workflows/container.yaml` pushes
+   `ghcr.io/<you>/rdgen:latest` on every push to `master`. The HelmRelease
+   points at it; change the two `edanko` references if your fork differs.
+
+A client takes 30–45 minutes to build (Actions compiles RustDesk); the UI polls
+progress and then offers the zip.
 
 ## Puppet-free node management
 
@@ -802,13 +967,14 @@ would let a reader authenticate.
 
 ## Backups
 
-| What                      | Where                                        | Why                                                    |
-| ------------------------- | -------------------------------------------- | ------------------------------------------------------ |
-| `age.key`                 | your password manager / offline copy         | without it no sops file can be decrypted               |
-| `talos/secrets.sops.yaml` | in Git (encrypted)                           | cluster PKI; a reflash is recoverable with it          |
-| `cluster.toml`            | not in Git — keep a copy                     | the whole cluster definition                           |
-| VPS `towonel-data`        | `/var/lib/docker/volumes/towonel-data/_data` | hub keys; losing `invite_hash.key` invalidates invites |
-| etcd                      | `mise run //talos:etcd-snapshot`             | cluster state                                          |
+| What                        | Where                                             | Why                                                          |
+| --------------------------- | ------------------------------------------------- | ------------------------------------------------------------ |
+| `age.key`                   | your password manager / offline copy              | without it no sops file can be decrypted                     |
+| `talos/secrets.sops.yaml`   | in Git (encrypted)                                | cluster PKI; a reflash is recoverable with it                |
+| `cluster.toml`              | not in Git — keep a copy                          | the whole cluster definition                                 |
+| VPS `towonel-data`          | `/var/lib/docker/volumes/towonel-data/_data`      | hub keys; losing `invite_hash.key` invalidates invites       |
+| edge-nl `towonel-edge-data` | `/var/lib/docker/volumes/towonel-edge-data/_data` | that edge's iroh identity; regenerated on first boot if lost |
+| etcd                        | `mise run //talos:etcd-snapshot`                  | cluster state                                                |
 
 `/var/mnt/data` (PersistentVolumes) is **not** backed up.
 
