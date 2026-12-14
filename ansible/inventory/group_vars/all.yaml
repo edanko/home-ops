@@ -14,8 +14,14 @@ towonel_hub_link_port: 51444
 # itself, so nothing here creates them; this list only lets them through a host
 # firewall. Keep it a superset of the ports that are declared.
 towonel_raw_ports:
-  - { port: "21115:21119", proto: tcp }
+  - { port: "21115:21117", proto: tcp }
   - { port: "21116", proto: udp }
+
+# Allowances this variable used to grant. They open nothing on their own (a
+# port only answers if something binds it), but leaving them behind makes a
+# closed port look open, so the roles delete them.
+towonel_retired_raw_ports:
+  - { port: "21115:21119", proto: tcp }
 
 # WireGuard overlay for the hub<->edge control link. towonel's link is plain TCP
 # with a PSK, which is fine on a private network and not on the public internet.

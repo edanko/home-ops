@@ -96,3 +96,15 @@
     port: "{{ item.port }}"
     proto: "{{ item.proto }}"
   loop: "{{ [{'port': '443', 'proto': 'tcp'}, {'port': towonel_edge_iroh_port, 'proto': 'udp'}] + towonel_raw_ports }}"
+
+# A port only answers if something binds it, but a stale allowance makes a
+# closed port look open in `ufw status`. Drop the ones this variable no longer
+# covers.
+- name: Delete retired raw port allowances
+  when: towonel_edge_ufw.stat.exists
+  community.general.ufw:
+    rule: allow
+    port: "{{ item.port }}"
+    proto: "{{ item.proto }}"
+    delete: true
+  loop: "{{ towonel_retired_raw_ports }}"

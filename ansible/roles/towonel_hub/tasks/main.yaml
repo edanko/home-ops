@@ -99,6 +99,15 @@
     proto: "{{ item.proto }}"
   loop: "{{ [{'port': '80', 'proto': 'tcp'}, {'port': '443', 'proto': 'tcp'}, {'port': '51820', 'proto': 'udp'}] + towonel_raw_ports }}"
 
+- name: Delete retired raw port allowances
+  when: towonel_hub_ufw.stat.exists
+  community.general.ufw:
+    rule: allow
+    port: "{{ item.port }}"
+    proto: "{{ item.proto }}"
+    delete: true
+  loop: "{{ towonel_retired_raw_ports }}"
+
 # Handlers restart at the end of the play by default, which would leave this
 # probe validating the old container. Run them first.
 - name: Apply the pending hub restart

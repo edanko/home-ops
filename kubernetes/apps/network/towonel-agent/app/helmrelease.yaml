@@ -37,7 +37,7 @@ spec:
               # Raw TCP services: the edge listens on the declared port and
               # forwards bytes unchanged to the origin. No hostname, so no SNI
               # and no certificate — clients use the edge address and port.
-              TOWONEL_AGENT_TCP_SERVICES: '[{"name":"rustdesk-nat-test","origin":"rustdesk-hbbs.rustdesk.svc.cluster.local:21115","listen_port":21115},{"name":"rustdesk-id","origin":"rustdesk-hbbs.rustdesk.svc.cluster.local:21116","listen_port":21116},{"name":"rustdesk-relay","origin":"rustdesk-hbbr.rustdesk.svc.cluster.local:21117","listen_port":21117},{"name":"rustdesk-hbbs-ws","origin":"rustdesk-hbbs.rustdesk.svc.cluster.local:21118","listen_port":21118},{"name":"rustdesk-hbbr-ws","origin":"rustdesk-hbbr.rustdesk.svc.cluster.local:21119","listen_port":21119}]'
+              TOWONEL_AGENT_TCP_SERVICES: '[{"name":"rustdesk-nat-test","origin":"rustdesk-hbbs.rustdesk.svc.cluster.local:21115","listen_port":21115},{"name":"rustdesk-id","origin":"rustdesk-hbbs.rustdesk.svc.cluster.local:21116","listen_port":21116},{"name":"rustdesk-relay","origin":"rustdesk-hbbr.rustdesk.svc.cluster.local:21117","listen_port":21117}]'
               TOWONEL_AGENT_UDP_SERVICES: '[{"name":"rustdesk-id","origin":"rustdesk-hbbs.rustdesk.svc.cluster.local:21116","listen_port":21116}]'
               TOWONEL_INVITE_TOKEN:
                 valueFrom:

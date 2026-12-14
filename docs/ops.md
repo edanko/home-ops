@@ -625,7 +625,9 @@ the same Ed25519 keypair, so clients already configured keep working.
 ### Clients reach it through the tunnel, not a port forward
 
 The home uplink is behind CGNAT, so there is no port to forward. RustDesk is
-not HTTP: hbbs/hbbr speak their own protocol on 21115–21119 TCP and 21116 UDP.
+not HTTP: hbbs/hbbr speak their own protocol on 21115–21117 TCP and 21116 UDP.
+The web client's websocket ports (21118/21119) are not exposed: RustDesk
+Server OSS ships no web client, so nothing would consume them.
 Towonel carries it as **raw TCP/UDP services** (`[addons.towonel].tcp_services`
 and `.udp_services` in `cluster.toml`). The edge owns the listener on the VPS
 and forwards bytes unchanged to the in-cluster

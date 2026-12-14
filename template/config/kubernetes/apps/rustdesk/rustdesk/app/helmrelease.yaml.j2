@@ -155,7 +155,9 @@ spec:
       hbbs:
         controller: hbbs
         ports:
-          # NAT-type test, the ID/rendezvous socket and the web-client socket.
+          # NAT-type test and the ID/rendezvous socket. The web client's
+          # websocket ports (21118/21119) are left out: RustDesk Server OSS
+          # ships no web client, so nothing would ever use them.
           nat-test:
             port: 21115
             protocol: TCP
@@ -165,17 +167,11 @@ spec:
           id-udp:
             port: 21116
             protocol: UDP
-          ws:
-            port: 21118
-            protocol: TCP
       hbbr:
         controller: hbbr
         ports:
           relay:
             port: 21117
-            protocol: TCP
-          ws:
-            port: 21119
             protocol: TCP
     persistence:
       data:
