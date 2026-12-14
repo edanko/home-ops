@@ -1,0 +1,34 @@
+---
+# A host needs a working Docker, not a specific package. Installing Debian's
+# docker.io over Docker's own docker-ce removes it and then fails on a plugin
+# conflict, so an existing engine is left alone.
+- name: Check for an installed Docker engine
+  ansible.builtin.stat:
+    path: /usr/bin/dockerd
+  register: docker_host_dockerd
+
+- name: Install Docker
+  when: not docker_host_dockerd.stat.exists
+  ansible.builtin.apt:
+    name: docker.io
+    state: present
+    update_cache: true
+
+- name: Enable Docker
+  ansible.builtin.systemd_service:
+    name: docker
+    enabled: true
+    state: started
+
+# The community.docker modules talk to the daemon through the Docker SDK.
+- name: Check for the Docker SDK for Python
+  ansible.builtin.command: python3 -c 'import docker'
+  register: docker_host_sdk
+  changed_when: false
+  failed_when: false
+
+- name: Install the Docker SDK for Python
+  when: docker_host_sdk.rc != 0
+  ansible.builtin.apt:
+    name: python3-docker
+    state: present

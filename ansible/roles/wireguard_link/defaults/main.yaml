@@ -1,0 +1,24 @@
+---
+# A small WireGuard overlay for the hub<->edge control link. towonel's link is
+# plain TCP with a PSK: acceptable on a private network, not on the public
+# internet. With this, the hub publishes the link only on its overlay address,
+# so the port is never reachable from outside.
+#
+# Keys are generated once on the controller into .private/wireguard/ (gitignored)
+# so either playbook can render either end without the other host in the play.
+wireguard_link_interface: wg0
+wireguard_link_key_dir: "{{ inventory_dir }}/../../.private/wireguard"
+wireguard_link_script: "{{ playbook_dir }}/../scripts/wireguard_keys.py"
+wireguard_link_keepalive: 25
+
+# The hub keypair is always `hub`; an edge keypair is named for its inventory
+# name. Renaming the hub therefore does not rotate keys.
+wireguard_link_key_name: "{{ 'hub' if wireguard_link_role == 'hub' else inventory_hostname }}"
+wireguard_link_key_names: "{{ ['hub'] + (wireguard_link_edges | map(attribute='name') | list) }}"
+
+wireguard_link_private_key: >-
+  {{ lookup('file', wireguard_link_key_dir ~ '/' ~ wireguard_link_key_name ~ '.key') | trim }}
+
+wireguard_link_my_ip: >-
+  {{ wireguard_link_hub_ip if wireguard_link_role == 'hub'
+     else (wireguard_link_edges | selectattr('name', 'equalto', inventory_hostname) | map(attribute='ip') | first) }}

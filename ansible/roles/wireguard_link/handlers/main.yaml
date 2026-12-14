@@ -1,0 +1,6 @@
+---
+- name: Restart wireguard
+  when: wireguard_link_conf.stat.exists | default(false)
+  ansible.builtin.systemd_service:
+    name: "wg-quick@{{ wireguard_link_interface }}"
+    state: restarted

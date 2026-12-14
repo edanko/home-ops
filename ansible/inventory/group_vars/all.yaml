@@ -1,0 +1,22 @@
+---
+# Values shared by the hub and every edge node. They live here rather than in a
+# role because both roles need them and only one of the two roles runs on any
+# given host.
+#
+# The hub-caddy and node images are released together, so one pin covers both.
+# renovate: datasource=github-releases depName=eleboucher/towonel
+towonel_version: "1.16.0"
+towonel_link_psk: "{{ lookup('file', inventory_dir + '/../../.private/towonel-hub-link.psk') | trim }}"
+towonel_hub_link_port: 51444
+
+# WireGuard overlay for the hub<->edge control link. towonel's link is plain TCP
+# with a PSK, which is fine on a private network and not on the public internet.
+# The link binds to the hub's overlay address, so its port is never exposed.
+wireguard_link_network: 10.99.0.0/24
+wireguard_link_hub_ip: 10.99.0.1
+wireguard_link_port: 51821
+wireguard_link_hub_endpoint: 31.77.169.193
+# One entry per edge-only node: its overlay address.
+wireguard_link_edges:
+  - name: edge-nl
+    ip: 10.99.0.2

@@ -1,0 +1,102 @@
+---
+- name: Assert the target is a Debian edge
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == "Debian"
+    fail_msg: >-
+      towonel_edge targets the Debian 13 VPSes this repo runs; refusing to
+      guess on {{ ansible_facts.distribution }}.
+    quiet: true
+
+# The edge binds :443, so whatever held it has to go first or the docker port
+# mapping fails and the unit enters a restart loop.
+- name: Stop the nginx that used to front 3x-ui
+  when: towonel_edge_stop_nginx
+  ansible.builtin.systemd_service:
+    name: nginx
+    enabled: false
+    state: stopped
+
+- name: Create the Towonel edge volume
+  community.docker.docker_volume:
+    volume_name: "{{ towonel_edge_volume }}"
+
+- name: Let the container's non-root user own the data directory
+  ansible.builtin.file:
+    path: "{{ towonel_edge_data_dir }}"
+    state: directory
+    owner: "{{ towonel_edge_uid }}"
+    group: "{{ towonel_edge_gid }}"
+    mode: "0755"
+
+- name: Create the Towonel config directory
+  ansible.builtin.file:
+    path: "{{ towonel_edge_env_path | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the hub<->edge link PSK
+  ansible.builtin.template:
+    src: towonel-edge-link.env.j2
+    dest: "{{ towonel_edge_env_path }}"
+    owner: root
+    group: root
+    mode: "0600"
+  notify: Restart towonel-edge
+
+- name: Install the towonel-edge systemd unit
+  ansible.builtin.template:
+    src: towonel-edge.service.j2
+    dest: /etc/systemd/system/towonel-edge.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart towonel-edge
+
+- name: Apply the pending edge restart
+  ansible.builtin.meta: flush_handlers
+
+- name: Check whether the towonel-edge unit is installed
+  ansible.builtin.stat:
+    path: /etc/systemd/system/towonel-edge.service
+  register: towonel_edge_unit
+
+# In check mode the template above is only simulated, so the unit is not there
+# yet; gate on it existing rather than assuming the write landed.
+- name: Start and enable towonel-edge
+  when: towonel_edge_unit.stat.exists
+  ansible.builtin.systemd_service:
+    name: towonel-edge
+    daemon_reload: true
+    enabled: true
+    state: started
+
+- name: Read the edge container state
+  when: towonel_edge_unit.stat.exists
+  community.docker.docker_container_info:
+    name: "{{ towonel_edge_container_name }}"
+  register: towonel_edge_container
+  until: towonel_edge_container.exists and towonel_edge_container.container.State.Running
+  retries: 20
+  delay: 2
+
+# Docker's published ports bypass ufw on their own, but record the intent so a
+# later move to a DOCKER-USER chain does not silently black-hole QUIC.
+- name: Check for ufw
+  ansible.builtin.stat:
+    path: /usr/sbin/ufw
+  register: towonel_edge_ufw
+
+- name: Allow the edge ports through ufw
+  when: towonel_edge_ufw.stat.exists
+  community.general.ufw:
+    rule: allow
+    port: "{{ item.port }}"
+    proto: "{{ item.proto }}"
+  loop:
+    - port: "443"
+      proto: tcp
+    - port: "{{ towonel_edge_iroh_port }}"
+      proto: udp

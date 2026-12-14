@@ -1,0 +1,33 @@
+[Unit]
+Description=Towonel edge (tunnel data plane, no hub)
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=5
+# PSK for the control link, kept out of this world-readable unit.
+EnvironmentFile=-{{ towonel_edge_env_path }}
+ExecStartPre=-/usr/bin/docker rm -f {{ towonel_edge_container_name }}
+ExecStartPre=/usr/bin/docker pull {{ towonel_edge_image }}:{{ towonel_edge_version }}
+# Host networking, not `-p`: the agent advertises raw TCP/UDP services and the
+# edge opens each listen_port in its own netns. A published port would DNAT to
+# the container address, which those listeners do not bind.
+ExecStart=/usr/bin/docker run --rm --name {{ towonel_edge_container_name }} \
+  --network host \
+  -v {{ towonel_edge_volume }}:/data \
+  -e TOWONEL_HUB_ENABLED=false \
+  -e TOWONEL_EDGE_ENABLED=true \
+  -e TOWONEL_EDGE_HUB_LINK_ADDR={{ towonel_edge_hub_link_addr }} \
+  -e TOWONEL_EDGE_HUB_LINK_PSK \
+  -e TOWONEL_EDGE_ADVERTISED_ADDRESSES={{ towonel_edge_advertised_addresses }} \
+  -e TOWONEL_EDGE_REGION={{ towonel_edge_region }} \
+  -e TOWONEL_EDGE_IROH_PORT={{ towonel_edge_iroh_port }} \
+  -e TOWONEL_DATA_DIR=/data \
+  {{ towonel_edge_image }}:{{ towonel_edge_version }}
+ExecStop=/usr/bin/docker stop -t 10 {{ towonel_edge_container_name }}
+
+[Install]
+WantedBy=multi-user.target

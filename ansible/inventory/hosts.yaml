@@ -4,5 +4,21 @@ all:
     vps:
       hosts:
         # ssh config alias `edge-spb`; needs passwordless sudo for the user.
+        # The host that runs the Towonel hub (and an edge of its own).
         edge-spb:
           ansible_user: egor
+    # Edge-only nodes: an edge with no hub. They need `edge-spb` reachable on
+    # the hub<->edge control link, and nothing else.
+    edge_only:
+      hosts:
+        # ssh config alias `edge-nl`; needs passwordless sudo for the user.
+        # AmneziaWG owns UDP 39743; nginx on :443 is the old 3x-ui frontend.
+        edge-nl:
+          ansible_user: egor
+    # Every host that accepts public tunnel traffic. `edge_hardening` targets
+    # this group; `towonel_edge` targets `edge_only` so the hub role is never
+    # applied to an edge-only box.
+    edge:
+      children:
+        vps:
+        edge_only:

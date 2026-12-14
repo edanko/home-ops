@@ -1,0 +1,6 @@
+---
+- name: Restart towonel-edge
+  ansible.builtin.systemd_service:
+    name: towonel-edge
+    daemon_reload: true
+    state: restarted

@@ -1,0 +1,27 @@
+---
+# An edge-only node: TLS passthrough on :443 and iroh QUIC on :51820/udp, with
+# a persistent TCP control link to the hub and no hub of its own.
+towonel_edge_version: "{{ towonel_version }}"
+towonel_edge_image: codeberg.org/towonel/towonel-node
+towonel_edge_container_name: towonel-edge
+towonel_edge_volume: towonel-edge-data
+towonel_edge_data_dir: "/var/lib/docker/volumes/{{ towonel_edge_volume }}/_data"
+
+# The uid:gid baked into the image, which owns the data volume.
+towonel_edge_uid: 10001
+towonel_edge_gid: 10001
+
+# Shared with the hub through group_vars/all.
+towonel_edge_hub_link_addr: "{{ wireguard_link_hub_ip }}:{{ towonel_hub_link_port }}"
+towonel_edge_hub_link_psk: "{{ towonel_link_psk }}"
+towonel_edge_env_path: /etc/towonel/edge-link.env
+
+# What agents and clients use to reach this edge. Override per host: the
+# inventory name is an ssh alias and is not resolvable publicly.
+towonel_edge_advertised_addresses: "{{ inventory_hostname }}:443"
+towonel_edge_region: EU
+towonel_edge_iroh_port: 51820
+
+# edge-nl still ran nginx (an old 3x-ui frontend) on :443. The edge needs that
+# port, and the live service there is AmneziaWG on UDP, so stopping it is safe.
+towonel_edge_stop_nginx: true

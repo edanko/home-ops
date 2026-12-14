@@ -1,0 +1,26 @@
+# Managed by ansible/roles/wireguard_link.
+#
+# 10.99.0.0/24 is the overlay. The hub's towonel link port is published only on
+# its overlay address, so the plain-TCP link never leaves this interface.
+[Interface]
+Address = {{ wireguard_link_my_ip }}/24
+PrivateKey = {{ wireguard_link_private_key }}
+{% if wireguard_link_role == 'hub' %}
+ListenPort = {{ wireguard_link_port }}
+{% endif %}
+
+{% if wireguard_link_role == 'hub' %}
+{% for edge in wireguard_link_edges %}
+[Peer]
+# {{ edge.name }}
+PublicKey = {{ lookup('file', wireguard_link_key_dir ~ '/' ~ edge.name ~ '.pub') | trim }}
+AllowedIPs = {{ edge.ip }}/32
+{% endfor %}
+{% else %}
+[Peer]
+# hub
+PublicKey = {{ lookup('file', wireguard_link_key_dir ~ '/hub.pub') | trim }}
+AllowedIPs = {{ wireguard_link_hub_ip }}/32
+Endpoint = {{ wireguard_link_hub_endpoint }}:{{ wireguard_link_port }}
+PersistentKeepalive = {{ wireguard_link_keepalive }}
+{% endif %}

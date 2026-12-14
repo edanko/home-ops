@@ -1,0 +1,3 @@
+---
+# `hub` or `edge`, read by the wireguard_link role.
+wireguard_link_role: edge

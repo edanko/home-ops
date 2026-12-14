@@ -1,0 +1,305 @@
+---
+- name: Assert the target is a Debian edge
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == "Debian"
+    fail_msg: >-
+      edge_hardening targets the Debian 13 VPSes this repo runs; refusing to
+      guess on {{ ansible_facts.distribution }}.
+    quiet: true
+
+# ---------------------------------------------------------------------------
+# Swap first, before any package work. On a 578 MB box apt/dpkg peaks above
+# what is free and the OOM killer takes the biggest task -- which on the first
+# run was the ansible Python module itself, so the task died with rc=137 and no
+# result. The swap file is what makes the rest of this role survivable.
+# ---------------------------------------------------------------------------
+
+- name: Read the current swap
+  ansible.builtin.command: swapon --show=NAME --noheadings
+  register: edge_hardening_swap
+  changed_when: false
+  check_mode: false
+
+# All or nothing, and skipped in check mode: a simulated fallocate does not
+# create the file, so a follow-up chmod would fail. A box that already has
+# swap (edge-nl) is left alone, and after the first real run `swapon` is no
+# longer empty, so the whole block is a no-op.
+- name: Create and enable the swap file on a small host
+  when:
+    - edge_hardening_swap_size_mb | int > 0
+    - edge_hardening_swap.stdout | trim == ""
+    - ansible_facts.memtotal_mb | int < 1024
+    - not ansible_check_mode
+  block:
+    - name: Allocate the swap file
+      ansible.builtin.command: fallocate -l {{ edge_hardening_swap_size_mb }}M {{ edge_hardening_swapfile }}
+
+    - name: Restrict the swap file
+      ansible.builtin.file:
+        path: "{{ edge_hardening_swapfile }}"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Format the swap file
+      ansible.builtin.command: /sbin/mkswap {{ edge_hardening_swapfile }}
+
+    - name: Enable the swap file
+      ansible.builtin.command: /sbin/swapon {{ edge_hardening_swapfile }}
+
+    - name: Persist the swap file
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        line: "{{ edge_hardening_swapfile }} none swap sw 0 0"
+        state: present
+
+# ---------------------------------------------------------------------------
+# Packages
+# ---------------------------------------------------------------------------
+
+- name: Install the hardening packages
+  ansible.builtin.apt:
+    name:
+      - unattended-upgrades
+      - fail2ban
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+# ---------------------------------------------------------------------------
+# Kernel: a handful of network hardening knobs that do not fight Docker.
+# ---------------------------------------------------------------------------
+
+- name: Install the sysctl hardening
+  ansible.builtin.copy:
+    src: sysctl-edge.conf
+    dest: /etc/sysctl.d/90-edge-hardening.conf
+    owner: root
+    group: root
+    mode: "0644"
+  register: edge_hardening_sysctl
+
+- name: Apply the sysctl hardening
+  when: edge_hardening_sysctl.changed
+  ansible.builtin.command: sysctl --system
+  changed_when: true
+
+# ---------------------------------------------------------------------------
+# journald: a log flood is an easy way to fill a 10 GB disk and take the hub
+# database with it.
+# ---------------------------------------------------------------------------
+
+- name: Create the journald drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Cap the journal
+  ansible.builtin.copy:
+    dest: /etc/systemd/journald.conf.d/edge-hardening.conf
+    content: |
+      [Journal]
+      SystemMaxUse={{ edge_hardening_journal_system_max_use }}
+      MaxRetentionSec={{ edge_hardening_journal_max_retention }}
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart systemd-journald
+
+# ---------------------------------------------------------------------------
+# sshd: key-only, no root, and a fragment that sorts first so no later drop-in
+# silently re-enables a login method.
+# ---------------------------------------------------------------------------
+
+- name: Install the sshd hardening drop-in
+  ansible.builtin.template:
+    src: sshd_hardening.conf.j2
+    dest: /etc/ssh/sshd_config.d/10-edge-hardening.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload sshd
+
+# The fragment cannot be validated on its own (sshd -t -f needs host keys), so
+# validate the real configuration, which now includes it, and fail before the
+# handler would reload a broken daemon.
+- name: Validate the sshd configuration
+  ansible.builtin.command: /usr/sbin/sshd -t
+  changed_when: false
+
+# ---------------------------------------------------------------------------
+# Security patches. Automatic reboots stay off: a reboot drops every tunnel
+# session, and the kernel is applied at the next maintenance window.
+#
+# Debian manages 20auto-upgrades and 50unattended-upgrades through ucf, so
+# overwriting them would look like a local edit and prompt during a package
+# upgrade. A later apt.conf.d file wins for scalars and leaves the ucf-managed
+# ones alone; Debian's shipped policy already covers -security only.
+# ---------------------------------------------------------------------------
+
+- name: Enforce the security-update policy
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/99-edge-hardening
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+      Unattended-Upgrade::Automatic-Reboot "false";
+    owner: root
+    group: root
+    mode: "0644"
+
+# ---------------------------------------------------------------------------
+# fail2ban: already present on the image, but on Debian defaults. Raise it to
+# something that holds a brute-force line and keeps escalating.
+# ---------------------------------------------------------------------------
+
+- name: Install the fail2ban jail
+  ansible.builtin.template:
+    src: fail2ban_jail.local.j2
+    dest: /etc/fail2ban/jail.local
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart fail2ban
+
+- name: Install the fail2ban recidive jail
+  ansible.builtin.template:
+    src: fail2ban_recidive.local.j2
+    dest: /etc/fail2ban/jail.d/recidive.local
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart fail2ban
+
+- name: Enable fail2ban
+  ansible.builtin.systemd_service:
+    name: fail2ban
+    enabled: true
+    state: started
+
+# ---------------------------------------------------------------------------
+# CrowdSec: the shared known-bad list, enforced in nftables. Debian's packages
+# do the LAPI registration and bouncer key without a manual cscli step.
+# ---------------------------------------------------------------------------
+
+- name: Check whether CrowdSec is installed
+  ansible.builtin.stat:
+    path: /usr/lib/systemd/system/crowdsec.service
+  register: edge_hardening_crowdsec_unit
+
+- name: Create the CrowdSec config directory
+  when:
+    - edge_hardening_crowdsec
+    - not edge_hardening_crowdsec_capi
+  ansible.builtin.file:
+    path: /etc/crowdsec
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Debian's crowdsec postinst registers with CAPI when this file is empty and
+# skips registration when it is missing or already has content. Writing it
+# before the package is unpacked is the only way to keep the community list
+# off on first boot.
+- name: Hold CAPI back before the package first-boot registers
+  when:
+    - edge_hardening_crowdsec
+    - not edge_hardening_crowdsec_capi
+  ansible.builtin.copy:
+    dest: /etc/crowdsec/online_api_credentials.yaml
+    content: |
+      # edge_hardening: CAPI enrollment is disabled on purpose. The tunnel
+      # agent dials in from a residential address, and a community ban on that
+      # range would take the public path down. See docs/ops.md.
+    owner: root
+    group: root
+    mode: "0600"
+    force: false
+
+# The engine goes in on its own so the LAPI is up before the bouncer's postinst
+# asks it for a bouncer key. Installed in one apt call, the bouncer can unpack
+# first, fail to register and take the whole transaction down with it.
+- name: Install the CrowdSec engine
+  when: edge_hardening_crowdsec
+  ansible.builtin.apt:
+    name: crowdsec
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+# In check mode apt is only simulated, so the unit is not there yet. Gate the
+# service tasks on the unit existing rather than assuming the install landed.
+- name: Check whether the CrowdSec engine is installed
+  when: edge_hardening_crowdsec
+  ansible.builtin.stat:
+    path: /usr/lib/systemd/system/crowdsec.service
+  register: edge_hardening_crowdsec_installed
+
+- name: Start CrowdSec
+  when:
+    - edge_hardening_crowdsec
+    - edge_hardening_crowdsec_installed.stat.exists | default(false)
+  ansible.builtin.systemd_service:
+    name: crowdsec
+    enabled: true
+    state: started
+
+# The parser directory is not shipped by the package; CrowdSec picks up any
+# yaml under parsers/<stage>/ as a local parser (visible in `cscli parsers list`
+# as "local"), so it has to exist before the file is written.
+- name: Create the CrowdSec whitelist directory
+  when: edge_hardening_crowdsec
+  ansible.builtin.file:
+    path: /etc/crowdsec/parsers/s02-enrich
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the CrowdSec whitelist
+  when: edge_hardening_crowdsec
+  ansible.builtin.template:
+    src: crowdsec_whitelist.yaml.j2
+    dest: /etc/crowdsec/parsers/s02-enrich/edge-hardening-whitelist.yaml
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart crowdsec
+
+- name: Install the CrowdSec nftables bouncer
+  when: edge_hardening_crowdsec
+  ansible.builtin.apt:
+    name: crowdsec-firewall-bouncer
+    state: present
+
+- name: Check whether the CrowdSec bouncer is installed
+  when: edge_hardening_crowdsec
+  ansible.builtin.stat:
+    path: /usr/lib/systemd/system/crowdsec-firewall-bouncer.service
+  register: edge_hardening_crowdsec_bouncer_installed
+
+- name: Start the CrowdSec nftables bouncer
+  when:
+    - edge_hardening_crowdsec
+    - edge_hardening_crowdsec_bouncer_installed.stat.exists | default(false)
+  ansible.builtin.systemd_service:
+    name: crowdsec-firewall-bouncer
+    enabled: true
+    state: started
+
+- name: Turn CrowdSec off when the role is disabled
+  when:
+    - not edge_hardening_crowdsec
+    - edge_hardening_crowdsec_unit.stat.exists
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: false
+    state: stopped
+  loop:
+    - crowdsec
+    - crowdsec-firewall-bouncer

@@ -1,0 +1,8 @@
+# Managed by ansible/roles/edge_hardening.
+#
+# OpenSSH is first-value-wins, and this file sorts before anything else in
+# sshd_config.d/, so these values stay effective even if a provider or
+# cloud-init drops its own fragment in later.
+{% for key, value in edge_hardening_sshd_settings.items() %}
+{{ key }} {{ value }}
+{% endfor %}

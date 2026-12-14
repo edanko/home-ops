@@ -9,3 +9,6 @@ towonel_hub_invite_hostnames:
   - oort.eu.org
   - "*.oort.eu.org"
   - external.oort.eu.org
+
+# The hub side of the WireGuard overlay (see wireguard_link).
+wireguard_link_role: hub

@@ -1,6 +1,26 @@
 ---
-- name: Towonel hub (tunnel edge) on the VPS
+- name: Towonel hub (tunnel control plane) on the VPS
   hosts: vps
   become: true
+  pre_tasks:
+    - name: Ensure the private directory exists
+      delegate_to: localhost
+      run_once: true
+      become: false
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/../../.private"
+        state: directory
+        mode: "0700"
+    - name: Ensure the hub<->edge link PSK exists
+      delegate_to: localhost
+      run_once: true
+      become: false
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/../../.private/towonel-hub-link.psk"
+        content: "{{ lookup('ansible.builtin.password', '/dev/null length=64 chars=hexdigits') }}\n"
+        mode: "0600"
+        force: false
   roles:
+    - wireguard_link
+    - docker_host
     - towonel_hub

@@ -1,0 +1,53 @@
+---
+- name: Ensure the WireGuard keypairs exist
+  delegate_to: localhost
+  run_once: true
+  become: false
+  ansible.builtin.command:
+    argv: "{{ ['python3', wireguard_link_script, wireguard_link_key_dir] + wireguard_link_key_names }}"
+  register: wireguard_link_keys
+  changed_when: wireguard_link_keys.stdout | trim != ""
+  check_mode: false
+
+- name: Install wireguard-tools
+  ansible.builtin.apt:
+    name: wireguard-tools
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Install the WireGuard interface
+  ansible.builtin.template:
+    src: wg0.conf.j2
+    dest: "/etc/wireguard/{{ wireguard_link_interface }}.conf"
+    owner: root
+    group: root
+    mode: "0600"
+  notify: Restart wireguard
+
+- name: Check for the WireGuard interface file
+  ansible.builtin.stat:
+    path: "/etc/wireguard/{{ wireguard_link_interface }}.conf"
+  register: wireguard_link_conf
+
+# In check mode the template above is only simulated, so the unit would not
+# exist yet; gate on the file rather than assuming the write landed.
+- name: Enable and start the WireGuard interface
+  when: wireguard_link_conf.stat.exists
+  ansible.builtin.systemd_service:
+    name: "wg-quick@{{ wireguard_link_interface }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Check for ufw
+  ansible.builtin.stat:
+    path: /usr/sbin/ufw
+  register: wireguard_link_ufw
+
+- name: Allow the WireGuard port through ufw
+  when: wireguard_link_ufw.stat.exists
+  community.general.ufw:
+    rule: allow
+    port: "{{ wireguard_link_port }}"
+    proto: udp

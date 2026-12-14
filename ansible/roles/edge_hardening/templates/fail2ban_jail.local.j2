@@ -1,0 +1,17 @@
+# Managed by ansible/roles/edge_hardening.
+#
+# banaction stays Debian's nftables default (jail.d/defaults-debian.conf); do
+# not set it here, or fail2ban and Docker end up writing to different tables.
+
+[DEFAULT]
+# An edge that bans its own home uplink is down, so loopback and the LAN are
+# exempt, plus whatever the inventory adds (a static egress, a monitor).
+ignoreip = {{ (edge_hardening_whitelist_ips + edge_hardening_whitelist_cidrs) | join(' ') }}
+bantime = {{ edge_hardening_fail2ban_bantime }}
+findtime = {{ edge_hardening_fail2ban_findtime }}
+maxretry = {{ edge_hardening_fail2ban_maxretry }}
+
+[sshd]
+enabled = true
+backend = systemd
+port = ssh

@@ -1,6 +1,5 @@
 ---
-# renovate: datasource=github-releases depName=eleboucher/towonel
-towonel_hub_version: "1.16.0"
+towonel_hub_version: "{{ towonel_version }}"
 towonel_hub_image: codeberg.org/towonel/towonel-hub-caddy
 towonel_hub_container_name: towonel
 towonel_hub_volume: towonel-data
@@ -21,3 +20,9 @@ towonel_hub_data_dir: "/var/lib/docker/volumes/{{ towonel_hub_volume }}/_data"
 towonel_hub_caddyfile_path: /etc/towonel/Caddyfile
 towonel_hub_uid: 10001
 towonel_hub_gid: 10001
+
+# Hub<->edge control link (towonel Federation): a plain TCP listener edges hold
+# open to receive route tables and report their iroh endpoints. It is PSK
+# authenticated, not TLS, so only expose it to edges you control.
+towonel_hub_link_psk: "{{ towonel_link_psk }}"
+towonel_hub_link_env_path: /etc/towonel/hub-link.env

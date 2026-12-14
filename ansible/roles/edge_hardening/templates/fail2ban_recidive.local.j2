@@ -1,0 +1,11 @@
+# Managed by ansible/roles/edge_hardening.
+#
+# A repeat offender is a host that keeps getting banned after it is let out.
+# This jail reads fail2ban's own log, so it must not use the systemd backend.
+[recidive]
+enabled = true
+backend = auto
+logpath = /var/log/fail2ban.log
+findtime = 1d
+maxretry = 3
+bantime = {{ edge_hardening_fail2ban_recidive_bantime }}

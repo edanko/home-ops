@@ -1,0 +1,6 @@
+---
+- name: Harden the public edge VPSes
+  hosts: edge
+  become: true
+  roles:
+    - edge_hardening

@@ -1,0 +1,4 @@
+---
+# The public address agents and clients use to reach this edge's iroh
+# endpoint. The inventory name is an ssh alias and is not resolvable publicly.
+towonel_edge_advertised_addresses: "45.144.154.121:443"

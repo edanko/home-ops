@@ -1,0 +1,16 @@
+name: edge-hardening/whitelist
+description: "Never ban the edge's own loopback, its LAN, or the peers it trusts"
+whitelist:
+  reason: "edge_hardening: trusted networks"
+{% if edge_hardening_whitelist_ips %}
+  ip:
+{% for address in edge_hardening_whitelist_ips %}
+    - "{{ address }}"
+{% endfor %}
+{% endif %}
+{% if edge_hardening_whitelist_cidrs %}
+  cidr:
+{% for cidr in edge_hardening_whitelist_cidrs %}
+    - "{{ cidr }}"
+{% endfor %}
+{% endif %}

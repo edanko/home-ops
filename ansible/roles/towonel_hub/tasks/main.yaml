@@ -1,37 +1,5 @@
 ---
-# The role needs a working Docker, not a specific package. Installing
-# Debian's docker.io over Docker's own docker-ce removes it and then fails
-# on a plugin conflict, so leave an existing engine alone.
-- name: Check for an installed Docker engine
-  ansible.builtin.stat:
-    path: /usr/bin/dockerd
-  register: towonel_hub_dockerd
-
-- name: Install Docker
-  when: not towonel_hub_dockerd.stat.exists
-  ansible.builtin.apt:
-    name: docker.io
-    state: present
-    update_cache: true
-
-- name: Enable Docker
-  ansible.builtin.systemd_service:
-    name: docker
-    enabled: true
-    state: started
-
-# The community.docker modules talk to the daemon through the Docker SDK.
-- name: Check for the Docker SDK for Python
-  ansible.builtin.command: python3 -c 'import docker'
-  register: towonel_hub_sdk
-  changed_when: false
-  failed_when: false
-
-- name: Install the Docker SDK for Python
-  when: towonel_hub_sdk.rc != 0
-  ansible.builtin.apt:
-    name: python3-docker
-    state: present
+# Docker itself comes from the docker_host role, which the playbook runs first.
 
 # From scratch: the old compose-managed container, its volume and images go.
 - name: Remove the stale Towonel containers
@@ -82,6 +50,15 @@
 
 # SNI demux on :443: the hub name goes to Caddy's own TLS listener (so the
 # agent gets a publicly trusted cert), everything else to the edge.
+- name: Install the hub<->edge link PSK
+  ansible.builtin.template:
+    src: towonel-hub-link.env.j2
+    dest: "{{ towonel_hub_link_env_path }}"
+    owner: root
+    group: root
+    mode: "0600"
+  notify: Restart towonel-hub
+
 - name: Install the Caddyfile
   ansible.builtin.template:
     src: Caddyfile.j2
@@ -106,6 +83,11 @@
     daemon_reload: true
     enabled: true
     state: started
+
+# Handlers restart at the end of the play by default, which would leave this
+# probe validating the old container. Run them first.
+- name: Apply the pending hub restart
+  ansible.builtin.meta: flush_handlers
 
 - name: Wait for the hub health endpoint (off-VPS view, via Caddy's cert)
   ansible.builtin.uri:

@@ -1,0 +1,64 @@
+---
+# Hardening shared by every public edge. Written for the Debian 13 VPSes this
+# repo already runs (edge-spb today, edge-nl if it is integrated).
+#
+# Two rules shape the defaults:
+#   * an edge is the only way in to the cluster, so never take it down for a
+#     reboot or a restart it does not need;
+#   * the box runs Docker, which owns its own nftables tables, so nothing here
+#     flushes a ruleset.
+
+# Security updates only, no automatic reboot: a reboot at 04:00 drops every
+# tunnel session, and a kernel update still needs a maintenance window. The
+# policy itself lives in apt.conf.d/99-edge-hardening, not in the two files
+# Debian manages through ucf.
+
+# OpenSSH is first-value-wins. This drop-in sorts before anything else in
+# sshd_config.d/, so a later cloud-init or provider file cannot silently
+# re-enable a login method.
+edge_hardening_sshd_settings:
+  PermitRootLogin: "no"
+  PasswordAuthentication: "no"
+  KbdInteractiveAuthentication: "no"
+  MaxAuthTries: 3
+  LoginGraceTime: 30
+  X11Forwarding: "no"
+  AllowAgentForwarding: "no"
+
+# journald is capped so a noisy attack cannot fill a 10 GB root filesystem and
+# take the hub database down with it.
+edge_hardening_journal_system_max_use: 200M
+edge_hardening_journal_max_retention: 14d
+
+# fail2ban ships with the image and already jails sshd, but with Debian's
+# defaults: ten minutes of banishment, no ignore list, no escalation. These
+# values turn it into something that actually holds a brute-force line.
+edge_hardening_fail2ban_bantime: 1h
+edge_hardening_fail2ban_findtime: 10m
+edge_hardening_fail2ban_maxretry: 5
+edge_hardening_fail2ban_recidive_bantime: 1w
+# fail2ban and CrowdSec must never ban loopback or the LAN. Extra addresses (a
+# home uplink, a monitoring box) go in the inventory: CrowdSec's community
+# blocklist can flag a whole residential range, and banning the agent's uplink
+# kills the tunnel. CIDRs go in the cidr list, bare addresses in the ip list.
+edge_hardening_whitelist_ips:
+  - "::1"
+edge_hardening_whitelist_cidrs:
+  - "127.0.0.0/8"
+
+# CrowdSec is the part fail2ban cannot do: one shared list of known-bad
+# addresses, enforced in nftables before the first packet of an attack.
+edge_hardening_crowdsec: true
+
+# CAPI is the community blocklist. It is off by default because it can flag a
+# residential range, and the tunnel agent dials in from one. Turn it on only
+# together with an allowlist for that range.
+edge_hardening_crowdsec_capi: false
+
+# A 1 GB VPS that runs Docker and CrowdSec has almost no room for page cache.
+# A swap file keeps the OOM killer away from dockerd -- and, on the first run,
+# from apt/dpkg, which peak above what 137 MB of free RAM can absorb. Only
+# created when the host has no swap and less than 1 GB of RAM, so a bigger
+# edge is left alone. 1 GB because 512 MB was not enough to install packages.
+edge_hardening_swap_size_mb: 1024
+edge_hardening_swapfile: /swapfile
