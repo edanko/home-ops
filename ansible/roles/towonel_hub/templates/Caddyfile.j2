@@ -38,11 +38,20 @@ http:// {
 	redir https://{host}{uri} permanent
 }
 
+# The hub name gets its certificate from ZeroSSL, not Let's Encrypt. LE's
+# duplicate limit is per exact set of identifiers (5 a week), so once a burst
+# of restarts spends it the hub name serves nothing and every agent fails to
+# bootstrap. ZeroSSL has its own quota; the credentials live in
+# .private/towonel-hub-eab.json and are forwarded through an EnvironmentFile.
 {{ towonel_hub_domain }}:{{ towonel_hub_caddy_tls_port }} {
 	bind 127.0.0.1
 	tls {
 		issuer acme {
-			disable_http_challenge
+			dir {{ towonel_hub_acme_ca }}
+			eab {$TOWONEL_HUB_EAB_KID} {$TOWONEL_HUB_EAB_HMAC}
+			# ZeroSSL offers HTTP-01 and DNS-01, not tls-alpn-01. The :80
+			# site below is a redirect, but Caddy registers its challenge
+			# handler ahead of it, so the challenge still resolves.
 		}
 	}
 	reverse_proxy 127.0.0.1:{{ towonel_hub_internal_port }}

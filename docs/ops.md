@@ -203,16 +203,26 @@ internet ──▶ edge-nl / 45.144.154.121  (1 Gbps)
   makes the agent log `hostname_not_owned` and the hostname fail while the
   deployment still looks healthy.
 - The invite token is the Bitwarden secret `TOWONEL_INVITE_TOKEN`.
-- Caddy's certificate store is pinned to the data volume
-  (`storage file_system /data/caddy` in the hub Caddyfile). Its default lives
-  under `HOME`, which is ephemeral in the container, so every hub restart used
-  to re-obtain a certificate for the hub name. Let's Encrypt allows **5
-  certificates per exact identifier per week**; after a few restarts that quota
-  is gone (`HTTP 429 ... retry after <date>`), the hub name serves no
-  certificate until it resets, and `/v1/health` plus agent bootstrap fail with
-  `TLSV1_ALERT_INTERNAL_ERROR` while every app hostname keeps working (they use
-  the cluster's wildcard). With the store persisted, a restart re-uses the
-  issued certificate instead of renewing it.
+- The hub name's certificate comes from **ZeroSSL**, not Let's Encrypt, and
+  Caddy's store is pinned to the data volume (`storage file_system /data/caddy`).
+  Two separate faults made this necessary: the store defaulted to `HOME`,
+  which is ephemeral in the container, so every restart re-obtained the
+  certificate; and LE's duplicate limit is **5 certificates per exact set of
+  identifiers per week**, so a handful of restarts spent it. Once spent, the
+  hub name serves no certificate (`HTTP 429 ... retry after <date>`), and
+  because agents bootstrap against that name the whole tunnel goes down —
+  `/v1/health` fails, every agent logs
+  `failed to POST https://tunnel.<domain>/v1/bootstrap ... InternalError`, and
+  every app is unreachable even though the edge itself is healthy.
+    - The ZeroSSL account is bound to `towonel_hub_acme_email`; its EAB
+      credentials live in `.private/towonel-hub-eab.json` (gitignored, 0600,
+      installed as `/etc/towonel/hub-acme.env`) and are generated once with
+      `curl -X POST https://api.zerossl.com/acme/eab-credentials-email -d email=...`.
+      **Back that file up** — losing it means a new ACME account.
+    - ZeroSSL only offers HTTP-01/DNS-01, so Caddy's HTTP challenge is enabled;
+      it is registered on `:80` ahead of the redirect site.
+    - Reverting to Let's Encrypt is just deleting `dir`/`eab` from the Caddyfile
+      and the `ca` var, then `mise ... ansible-playbook playbooks/vps.yaml`.
 - Wildcards match **one** label: `*.oort.eu.org` does not cover
   `a.b.oort.eu.org`.
 

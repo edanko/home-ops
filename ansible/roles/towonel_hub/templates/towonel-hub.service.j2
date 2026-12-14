@@ -11,6 +11,7 @@ RestartSec=5
 # PSK for the hub<->edge control link. It lives in a 0600 file because this
 # unit is world-readable; `docker run -e VAR` (no =value) forwards it.
 EnvironmentFile=-{{ towonel_hub_link_env_path }}
+EnvironmentFile=-{{ towonel_hub_acme_env_path }}
 ExecStartPre=-/usr/bin/docker rm -f {{ towonel_hub_container_name }}
 ExecStartPre=/usr/bin/docker pull {{ towonel_hub_image }}:{{ towonel_hub_version }}
 # Host networking, not `-p`: the agent advertises raw TCP/UDP services and the
@@ -21,6 +22,9 @@ ExecStartPre=/usr/bin/docker pull {{ towonel_hub_image }}:{{ towonel_hub_version
 # The hub<->edge link is plain TCP with a PSK and must stay on the WireGuard
 # overlay; under host networking 0.0.0.0 would publish it on the public
 # address, so it is bound to the overlay IP explicitly below.
+#
+# The health/metrics listeners are bound to loopback for the same reason:
+# host networking puts every in-container listener on the host.
 ExecStart=/usr/bin/docker run --rm --name {{ towonel_hub_container_name }} \
   --network host \
   -v {{ towonel_hub_volume }}:/data \
@@ -28,12 +32,12 @@ ExecStart=/usr/bin/docker run --rm --name {{ towonel_hub_container_name }} \
   -e TOWONEL_HUB_PUBLIC_URL={{ towonel_hub_public_url }} \
   -e TOWONEL_EDGE_ADVERTISED_ADDRESSES={{ towonel_hub_edge_advertised_addresses }} \
   -e TOWONEL_HUB_LISTEN_ADDR=127.0.0.1:{{ towonel_hub_internal_port }} \
-  # Hub health and metrics: a Prometheus scrape, not a public API.
   -e TOWONEL_HUB_HEALTH_LISTEN_ADDR=127.0.0.1:9091 \
-  # Health and metrics are Prometheus scrapes, not public API.
   -e TOWONEL_EDGE_HEALTH_LISTEN_ADDR=127.0.0.1:9090 \
   -e TOWONEL_HUB_LINK_LISTEN_ADDR={{ wireguard_link_hub_ip }}:{{ towonel_hub_link_port }} \
   -e TOWONEL_HUB_LINK_PSK \
+  -e TOWONEL_HUB_EAB_KID \
+  -e TOWONEL_HUB_EAB_HMAC \
   -e TOWONEL_DATA_DIR=/data \
   {{ towonel_hub_image }}:{{ towonel_hub_version }}
 ExecStop=/usr/bin/docker stop -t 10 {{ towonel_hub_container_name }}

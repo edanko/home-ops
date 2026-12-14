@@ -15,12 +15,12 @@ ExecStartPre=/usr/bin/docker pull {{ towonel_edge_image }}:{{ towonel_edge_versi
 # Host networking, not `-p`: the agent advertises raw TCP/UDP services and the
 # edge opens each listen_port in its own netns. A published port would DNAT to
 # the container address, which those listeners do not bind.
+# Health/metrics are bound to loopback for the same reason.
 ExecStart=/usr/bin/docker run --rm --name {{ towonel_edge_container_name }} \
   --network host \
   -v {{ towonel_edge_volume }}:/data \
   -e TOWONEL_HUB_ENABLED=false \
   -e TOWONEL_EDGE_ENABLED=true \
-  # Health and metrics are Prometheus scrapes, not public API.
   -e TOWONEL_EDGE_HEALTH_LISTEN_ADDR=127.0.0.1:9090 \
   -e TOWONEL_EDGE_HUB_LINK_ADDR={{ towonel_edge_hub_link_addr }} \
   -e TOWONEL_EDGE_HUB_LINK_PSK \

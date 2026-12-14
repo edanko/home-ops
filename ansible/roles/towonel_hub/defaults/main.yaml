@@ -8,6 +8,12 @@ towonel_hub_public_url: "https://{{ towonel_hub_domain }}"
 towonel_hub_edge_advertised_addresses: "{{ towonel_hub_domain }}:443"
 # Loopback ports inside the container netns: Caddy fronts :443.
 towonel_hub_internal_port: 8443
+
+# The hub name's certificate comes from ZeroSSL; its EAB credentials are
+# generated once and kept beside the other private material.
+towonel_hub_acme_ca: https://acme.zerossl.com/v2/DV90
+towonel_hub_eab_path: "{{ playbook_dir }}/../../.private/towonel-hub-eab.json"
+towonel_hub_acme_env_path: /etc/towonel/hub-acme.env
 towonel_hub_caddy_tls_port: 18443
 
 # Remove a previous installation (container, volume, images) before

@@ -59,6 +59,19 @@
     mode: "0600"
   notify: Restart towonel-hub
 
+# ZeroSSL EAB credentials for the hub name's certificate. Generated once by
+# `curl -X POST https://api.zerossl.com/acme/eab-credentials-email`.
+- name: Install the hub ACME credentials
+  ansible.builtin.template:
+    src: hub-acme.env.j2
+    dest: "{{ towonel_hub_acme_env_path }}"
+    owner: root
+    group: root
+    mode: "0600"
+  vars:
+    towonel_hub_eab: "{{ lookup('file', towonel_hub_eab_path) | from_json }}"
+  notify: Restart towonel-hub
+
 - name: Install the Caddyfile
   ansible.builtin.template:
     src: Caddyfile.j2
