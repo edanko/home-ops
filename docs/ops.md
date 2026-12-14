@@ -675,10 +675,13 @@ Five Bitwarden keys:
 | `RDGEN_ZIP_PASSWORD`         | random hex               | **also** the fork's `ZIP_PASSWORD` repository secret                          |
 | `RDGEN_GITHUB_TOKEN`         | a fine-grained PAT       | Actions write on `edanko/rdgen`; until it is real, rdgen runs but builds fail |
 
-The server's peer database is migrated once from the NAS: deploy, then
-`kubectl -n rustdesk cp <hbbs-pod>:/root/db_v2.sqlite3 - | kubectl -n rustdesk
-exec -i <hbbs-pod> -- sh -c 'cat > /root/db_v2.sqlite3'` — or skip it, in which
-case clients re-register with their existing IDs and only peer notes are lost.
+The NAS's peer database (`db_v2.sqlite3` plus its `-wal`/`-shm` siblings) was
+carried over once, so the peer list and notes survive. The server image is
+`FROM scratch` and has no shell, so the copy goes through a helper pod that
+mounts the same claim: scale `rustdesk-hbbs` and `rustdesk-hbbr` to zero, run a
+`busybox` pod with the `rustdesk` PVC at `/data`, `kubectl cp` the three files
+in, delete the pod and scale both back. Skipping it is also safe: clients
+re-register with their existing IDs and only peer notes are lost.
 
 ### Storage
 
