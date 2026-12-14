@@ -321,10 +321,9 @@ already pulled is not downloaded again.
   (`kubernetes/apps/external-secrets/bitwarden-store/app/access-token.sops.yaml`).
 - Bitwarden key names are project-wide unique. Current keys:
   `CLOUDFLARE_API_TOKEN`, `TOWONEL_INVITE_TOKEN`, the two `RUSTDESK_SERVER_*`
-  and three `RDGEN_*` keys listed under [RustDesk](#rustdesk), the six
-  `IMMICH_*` keys listed under [Immich](#immich), the four `OMNIROUTE_*` keys,
-  the two `GRAFANA_*` keys, and the ten `PAPERLESS_*` keys listed under
-  [Paperless](#paperless).
+  keys listed under [RustDesk](#rustdesk), the six `IMMICH_*` keys listed under
+  [Immich](#immich), the four `OMNIROUTE_*` keys, the two `GRAFANA_*` keys, and
+  the ten `PAPERLESS_*` keys listed under [Paperless](#paperless).
 - Self-hosting Bitwarden later only changes `api_url`, `identity_url` and the
   IDs; every `ExternalSecret` keeps the store name.
 
@@ -622,7 +621,6 @@ the same Ed25519 keypair, so clients already configured keep working.
 | App        | Image                             | Role                                                           |
 | ---------- | --------------------------------- | -------------------------------------------------------------- |
 | `rustdesk` | `rustdesk/rustdesk-server:1.1.16` | `hbbs` (ID/rendezvous) and `hbbr` (relay), one Deployment each |
-| `rdgen`    | `ghcr.io/edanko/rdgen:latest`     | custom client generator (see below)                            |
 
 ### Clients reach it through the tunnel, not a port forward
 
@@ -665,15 +663,12 @@ nmap -sU -p 21116 tunnel.oort.eu.org
 
 ### Secrets
 
-Five Bitwarden keys:
+Two Bitwarden keys:
 
-| Key                          | Value                    | Notes                                                                         |
-| ---------------------------- | ------------------------ | ----------------------------------------------------------------------------- |
-| `RUSTDESK_SERVER_KEY`        | the NAS `id_ed25519`     | **private**; a new one invalidates every configured client                    |
-| `RUSTDESK_SERVER_PUBLIC_KEY` | the NAS `id_ed25519.pub` | baked into clients                                                            |
-| `RDGEN_SECRET_KEY`           | random hex               | Django signing key                                                            |
-| `RDGEN_ZIP_PASSWORD`         | random hex               | **also** the fork's `ZIP_PASSWORD` repository secret                          |
-| `RDGEN_GITHUB_TOKEN`         | a fine-grained PAT       | Actions write on `edanko/rdgen`; until it is real, rdgen runs but builds fail |
+| Key                          | Value                    | Notes                                                      |
+| ---------------------------- | ------------------------ | ---------------------------------------------------------- |
+| `RUSTDESK_SERVER_KEY`        | the NAS `id_ed25519`     | **private**; a new one invalidates every configured client |
+| `RUSTDESK_SERVER_PUBLIC_KEY` | the NAS `id_ed25519.pub` | baked into clients                                         |
 
 The NAS's peer database (`db_v2.sqlite3` plus its `-wal`/`-shm` siblings) was
 carried over once, so the peer list and notes survive. The server image is
@@ -689,41 +684,6 @@ re-register with their existing IDs and only peer notes are lost.
 the key, and SQLite needs local POSIX locking — the same reason the Postgres
 instances are not on `nfs`. Losing the volume loses the peer table only; the key
 is re-seeded from Bitwarden and clients keep their IDs.
-
-### rdgen
-
-`rdgen` embeds the server address and key into a client, so the key does not
-have to be typed on every machine. It builds nothing itself: it dispatches a
-GitHub Actions workflow in its own fork of
-[bryangerlach/rdgen](https://github.com/bryangerlach/rdgen), and the runner
-posts the zip back to `https://rdgen.<domain>/save_custom_client`. That callback
-is why it needs a PAT.
-
-**It is LAN only** — the route has no `envoy-towonel` parent, so the tunnel
-answers 404 for `rdgen.<domain>`. The consequence is deliberate: a GitHub-hosted
-runner cannot reach the callback either, so a build stays pending unless the
-runner is on the LAN (a self-hosted runner) or the public parent is added back
-for the duration of a build. The page itself is reachable from the LAN at
-`https://rdgen.<domain>`; the tunnel is not in its path.
-
-One-time setup, once per fork:
-
-1. Fork the upstream repository to `<you>/rdgen`.
-2. Create a fine-grained PAT with `Actions: read/write` and
-   `Workflows: read/write` on that fork and store it as `RDGEN_GITHUB_TOKEN`
-   in Bitwarden (a `REPLACE_ME` placeholder is fine until then: the app starts,
-   builds fail).
-3. In the fork: enable Actions, add repository secrets `GENURL`
-   (`https://rdgen.<domain>`) and `ZIP_PASSWORD` (same value as
-   `RDGEN_ZIP_PASSWORD`). `GENURL` is the LAN name; for a self-hosted runner
-   that has no path to it, use a URL it can reach instead.
-4. The upstream image is amd64-only and both nodes are arm64, so the fork also
-   publishes an arm64 image: `.github/workflows/container.yaml` pushes
-   `ghcr.io/<you>/rdgen:latest` on every push to `master`. The HelmRelease
-   points at it; change the two `edanko` references if your fork differs.
-
-A client takes 30–45 minutes to build (Actions compiles RustDesk); the UI polls
-progress and then offers the zip.
 
 ## Puppet-free node management
 
