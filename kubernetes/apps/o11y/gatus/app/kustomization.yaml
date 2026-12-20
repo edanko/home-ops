@@ -4,7 +4,9 @@ kind: Kustomization
 resources:
   - ./configmap.yaml
   - ./configmap-anubis.yaml
+  - ./dashboard.yaml
   - ./externalsecret.yaml
   - ./helmrelease.yaml
   - ./helmrelease-anubis.yaml
   - ./httproute.yaml
+  - ./servicemonitor.yaml

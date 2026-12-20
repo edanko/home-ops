@@ -303,6 +303,9 @@ route no longer targets Gatus directly.
 - Challenge state is a `bbolt` file on a 1Gi `local-path` PVC, single replica
   with `Recreate`. The signing key is Bitwarden secret
   `GATUS_ANUBIS_ED25519_KEY`, synced to `Secret/gatus-anubis-secret`.
+- Prometheus scrapes the `metrics` Service port through
+  `ServiceMonitor/gatus-anubis`; the `Anubis (status)` Grafana dashboard is
+  provisioned from `ConfigMap/gatus-anubis-dashboard`.
 - `REDIRECT_DOMAINS` is pinned to `status.${SECRET_DOMAIN}` and `PUBLIC_URL`
   stays unset (upstream sidecar-mode requirement).
 

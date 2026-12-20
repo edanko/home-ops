@@ -19,3 +19,5 @@ spec:
   dependsOn:
     - name: bitwarden-store
       namespace: external-secrets
+    - name: prometheus-operator-crds
+      namespace: o11y

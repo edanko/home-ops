@@ -1,0 +1,17 @@
+---
+# Scrape Anubis's metrics server through the gatus-anubis ClusterIP Service.
+# The endpoint is unauthenticated HTTP, so it stays cluster-internal.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: gatus-anubis
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gatus-anubis
+      app.kubernetes.io/instance: gatus-anubis
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s

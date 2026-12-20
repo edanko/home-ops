@@ -82,6 +82,9 @@ spec:
           http:
             port: 80
             targetPort: 8923
+          metrics:
+            port: 9090
+            targetPort: 9090
     persistence:
       policy:
         type: configMap
