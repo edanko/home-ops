@@ -1,0 +1,36 @@
+---
+# Route status through Anubis rather than directly to Gatus. The
+# RequestHeaderModifier overwrites X-Real-IP from Envoy's downstream address:
+# Anubis requires it, and envoy-towonel gets the client IP from PROXY v2.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: gatus-anubis
+  annotations:
+    gethomepage.dev/enabled: "true"
+    gethomepage.dev/name: "Status"
+    gethomepage.dev/group: "Monitoring"
+    gethomepage.dev/description: "Service status page"
+    gethomepage.dev/icon: "mdi-chart-line"
+spec:
+  hostnames:
+    - status.${SECRET_DOMAIN}
+  parentRefs:
+    # Public: the tunnel is the internet path, envoy-external is what
+    # AdGuard resolves *.oort.eu.org to on the LAN.
+    - name: envoy-towonel
+      namespace: network
+      sectionName: https
+    - name: envoy-external
+      namespace: network
+      sectionName: https
+  rules:
+    - backendRefs:
+        - name: gatus-anubis
+          port: 80
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: X-Real-IP
+                value: "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"

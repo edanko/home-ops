@@ -74,27 +74,6 @@ spec:
         ports:
           http:
             port: 8080
-    route:
-      app:
-        annotations:
-          gethomepage.dev/enabled: "true"
-          gethomepage.dev/name: "Status"
-          gethomepage.dev/group: "Monitoring"
-          gethomepage.dev/description: "Service status page"
-          gethomepage.dev/icon: "mdi-chart-line"
-        hostnames:
-          - status.${SECRET_DOMAIN}
-        parentRefs:
-          # Public: the tunnel is the internet path, envoy-external is what
-          # AdGuard resolves *.oort.eu.org to on the LAN.
-          #% if 'towonel' in addons %#
-          - name: envoy-towonel
-            namespace: network
-            sectionName: https
-          #% endif %#
-          - name: envoy-#{ 'external' if gateways.external else 'internal' }#
-            namespace: network
-            sectionName: https
     persistence:
       config:
         type: configMap

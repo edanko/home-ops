@@ -1,0 +1,52 @@
+---
+# Bot policy for the public status page.
+#
+# RFC1918/loopback clients bypass every check: the HTTPRoute sets X-Real-IP
+# from the downstream connection (the PROXY v2 address through Towonel), so
+# this cannot be spoofed by a request header. Public traffic gets the upstream
+# default scraper policy and the usual browser challenge.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gatus-anubis-policy
+data:
+  policy.yaml: |-
+    bots:
+      - name: lan-bypass
+        remote_addresses:
+          - 127.0.0.0/8
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+        action: ALLOW
+      - import: (data)/bots/_deny-pathological.yaml
+      - import: (data)/bots/aggressive-brazilian-scrapers.yaml
+      - import: (data)/common/domain-fronting.yaml
+      - import: (data)/meta/ai-block-aggressive.yaml
+      - import: (data)/crawlers/_allow-good.yaml
+      - import: (data)/clients/x-firefox-ai.yaml
+      - import: (data)/crawlers/xai.yaml
+      - import: (data)/common/keep-internet-working.yaml
+      # Same as upstream default-config's generic-browser rule, but without its
+      # GeoIP rules because no GeoIP database is configured here.
+      - name: generic-browser
+        user_agent_regex: Mozilla|Opera
+        action: WEIGH
+        weight:
+          adjust: 10
+
+    thresholds:
+      - name: minimal-suspicion
+        expression: weight <= 0
+        action: ALLOW
+      - name: browser-challenge
+        expression: weight > 0
+        action: CHALLENGE
+        challenge:
+          algorithm: fast
+          difficulty: 4
+
+    store:
+      backend: bbolt
+      parameters:
+        path: /data/anubis.bdb

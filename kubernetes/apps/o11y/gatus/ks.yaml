@@ -16,3 +16,6 @@ spec:
     kind: ExternalArtifact
     name: gatus
   targetNamespace: o11y
+  dependsOn:
+    - name: bitwarden-store
+      namespace: external-secrets

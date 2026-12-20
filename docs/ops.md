@@ -284,6 +284,33 @@ curl -s -o /dev/null -w '%{http_code}\n' \
 > Cloudflare's WAF/bot protection is **not** in the path for tunnelled
 > hostnames any more. Add Coraza or similar in Envoy if that is needed.
 
+### Status page: Anubis
+
+`status.oort.eu.org` goes through [Anubis](https://anubis.techaro.lol/), an
+HTTP proof-of-work anti-scraper proxy. It runs as `gatus-anubis` in `o11y`,
+between the `gatus-anubis` HTTPRoute and the Gatus Service (`gatus:8080`); the
+route no longer targets Gatus directly.
+
+- The route overwrites `X-Real-IP` from Envoy's downstream address, so it is
+  the LAN client behind `envoy-external` and the real public client from the
+  PROXY v2 header through `envoy-towonel`. Anubis requires this header under
+  Envoy Gateway.
+- The policy (`ConfigMap/gatus-anubis-policy`) allows loopback and RFC1918
+  clients straight through, so LAN users never see a challenge. Public
+  browser-like traffic gets the proof-of-work challenge; non-browser clients
+  (including Gatus's own `/health` check) pass unless an AI-scraper rule denies
+  them.
+- Challenge state is a `bbolt` file on a 1Gi `local-path` PVC, single replica
+  with `Recreate`. The signing key is Bitwarden secret
+  `GATUS_ANUBIS_ED25519_KEY`, synced to `Secret/gatus-anubis-secret`.
+- `REDIRECT_DOMAINS` is pinned to `status.${SECRET_DOMAIN}` and `PUBLIC_URL`
+  stays unset (upstream sidecar-mode requirement).
+
+Check it with `kubectl -n o11y get hr,deploy,svc,httproute gatus-anubis` and
+`kubectl -n o11y logs deploy/gatus-anubis`. From the LAN a browser loads the
+page directly; from outside (for example a phone on mobile data) it should show
+the Anubis challenge first.
+
 ### Edge hardening
 
 `ansible/playbooks/edge-hardening.yaml` hardens both public VPSes (see

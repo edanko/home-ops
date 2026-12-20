@@ -1,0 +1,108 @@
+---
+# Anubis anti-scraper proxy for the public status page. It sits between Envoy
+# and Gatus; the HTTPRoute sends browsers through the challenge (and LAN
+# clients straight through, per the bot policy).
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: gatus-anubis
+spec:
+  chart:
+    kind: OCIRepository
+    spec:
+      url: oci://ghcr.io/bjw-s-labs/helm/app-template
+      ref:
+        tag: 5.3.0
+  interval: 1h
+  values:
+    controllers:
+      anubis:
+        strategy: Recreate
+        annotations:
+          reloader.stakater.com/auto: "true"
+        containers:
+          app:
+            image:
+              repository: ghcr.io/techarohq/anubis
+              # renovate: datasource=docker depName=ghcr.io/techarohq/anubis
+              tag: v1.29.0
+            env:
+              TZ: Europe/Moscow
+              BIND: ":8923"
+              TARGET: "http://gatus.o11y.svc.cluster.local:8080"
+              POLICY_FNAME: "/etc/anubis/policy.yaml"
+              METRICS_BIND: ":9090"
+              OG_PASSTHROUGH: "true"
+              OG_EXPIRY_TIME: "24h"
+              SERVE_ROBOTS_TXT: "true"
+              REDIRECT_DOMAINS: "status.${SECRET_DOMAIN}"
+              ED25519_PRIVATE_KEY_HEX:
+                valueFrom:
+                  secretKeyRef:
+                    name: gatus-anubis-secret
+                    key: ED25519_PRIVATE_KEY_HEX
+            probes:
+              liveness: &probes
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command:
+                      - anubis
+                      - --healthcheck
+                  initialDelaySeconds: 5
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              readiness: *probes
+            resources:
+              requests:
+                cpu: 10m
+                memory: 64Mi
+              limits:
+                memory: 256Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
+    defaultPodOptions:
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+    service:
+      app:
+        controller: anubis
+        ports:
+          http:
+            port: 80
+            targetPort: 8923
+    persistence:
+      policy:
+        type: configMap
+        name: gatus-anubis-policy
+        advancedMounts:
+          anubis:
+            app:
+              - path: /etc/anubis
+                readOnly: true
+      data:
+        type: persistentVolumeClaim
+        storageClass: local-path
+        accessMode: ReadWriteOnce
+        size: 1Gi
+        advancedMounts:
+          anubis:
+            app:
+              - path: /data
+      tmp:
+        type: emptyDir
+        advancedMounts:
+          anubis:
+            app:
+              - path: /tmp
