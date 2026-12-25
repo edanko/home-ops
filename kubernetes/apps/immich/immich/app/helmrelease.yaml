@@ -34,7 +34,7 @@ spec:
             image: &img
               repository: ghcr.io/immich-app/immich-server
               # renovate: datasource=docker depName=ghcr.io/immich-app/immich-server
-              tag: v3.4.2
+              tag: v4.0.1
             env: &env
               TZ: Europe/Moscow
               IMMICH_ENV: production
