@@ -14,7 +14,7 @@ spec:
     spec:
       url: oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack
       ref:
-        tag: 96.2.1
+        tag: 96.10.0
   interval: 1h
   values:
     crds:
