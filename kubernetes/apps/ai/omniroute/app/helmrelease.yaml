@@ -33,7 +33,7 @@ spec:
             image:
               repository: docker.io/cheaperinference/omniroute
               # renovate: datasource=docker depName=cheaperinference/omniroute
-              tag: 3.8.55
+              tag: 3.8.56
             env:
               TZ: Europe/Moscow
               # The image defaults these, but they are the contract this
