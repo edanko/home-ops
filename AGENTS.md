@@ -57,7 +57,8 @@ Step-by-step procedures live in `.agents/skills/` (harness-agnostic
 
 - **Never run `mise run //talos:upgrade` or `talosctl upgrade` on
   `dragon-q6a`.** It runs a custom kernel/DTB; a stock installer writes a UKI
-  with someone else's device tree. Update it by writing a new image.
+  with someone else's device tree. Update it by writing a new image or
+  replacing the ESP boot payload.
 - The Q6A's `schematic_id` in `cluster.toml` is a sentinel, not a factory
   schematic. Do not "fix" it.
 - The Q6A's boot entries must keep `module_blacklist=efi_pstore`. Without it

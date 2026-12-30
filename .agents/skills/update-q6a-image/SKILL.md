@@ -8,7 +8,8 @@ description: Use when changing the OS on dragon-q6a — a new kernel, Talos vers
 The Q6A runs a custom Talos build (`/home/egor/src/talos-radxa-dragon-q6a`).
 `talosctl upgrade` / `topf upgrade` are **unsupported**: they pull a factory
 installer that writes a UKI with Sidero's kernel and DTB, which this firmware
-aborts on. Update by writing an image instead.
+aborts on. Update by writing an image or, when the partition layout is
+unchanged, replacing the ESP boot payload.
 
 ## Which path
 
@@ -17,6 +18,14 @@ aborts on. Update by writing an image instead.
 | Same kernel/Talos, only machine config | normal `talosctl apply-config`                                 |
 | Kernel / Talos / extension change      | rebuild the image, write it to the NVMe (or ESP-only)          |
 | Board will not boot                    | write the image from another Talos host, or reflash the medium |
+
+For a same-layout change, prefer the ESP-only path: it preserves `STATE` and
+`EPHEMERAL`, so the control-plane retains etcd and its cluster identity. The
+ESP is unmounted at runtime; the verified procedure backs it up, mounts
+`/dev/nvme0n1p1` in a privileged `talosctl debug` container, replaces
+`vmlinuz`, `initramfs.xz`, the DTB and loader files, verifies the hashes and
+power-cycles. See "Path B.2" in
+`/home/egor/src/talos-radxa-dragon-q6a/docs/UPDATE-UPGRADE.md`.
 
 ## 1. Build
 
@@ -28,7 +37,7 @@ PROFILE=7x ./scripts/50-build-image-with-extension.sh
 ```
 
 Outputs land in `dist/`, with `SHA256SUMS`. `PROFILE=7x` matches the
-`v1.15.0-rc.0` / Linux 7.3.x pin; `6.18` pairs with older SPI firmware.
+`v1.15.0` / Linux 7.3.10 pin; `6.18` pairs with older SPI firmware.
 
 Before shipping, confirm the payload inside the ESP: the kernel hash must match
 the rebuilt `vmlinuz.efi`, and the initramfs must be the extension build
