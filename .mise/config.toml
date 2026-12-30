@@ -27,7 +27,7 @@ lefthook = "2.3.3"
 "github:oxc-project/oxc" = { version = "0.84.0", version_prefix = "oxfmt_v", matching_regex = "^oxfmt-", rename_exe = "oxfmt" }
 shellcheck = "0.12.0"
 sops = "3.13.3"
-talosctl = "1.15.0-rc.0"
+talosctl = "1.15.0"
 "github:postfinance/topf" = "v0.7.0"
 yq = "4.55.1"
 zizmor = "1.33.1"

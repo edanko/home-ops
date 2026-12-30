@@ -8,8 +8,8 @@ Day-2 guide for this cluster. For how it was built, see
 |                    |                                                                                 |
 | ------------------ | ------------------------------------------------------------------------------- |
 | Nodes              | `dragon-q6a` `192.168.1.101` control-plane, `orangepi-5` `192.168.1.102` worker |
-| Talos / Kubernetes | v1.15.0-rc.0 / v1.37.1                                                          |
-| Kernel             | `7.3.8-talos` (Q6A: custom build with `qcs6490-npu-dsp`)                        |
+| Talos / Kubernetes | Talos v1.15.0 / Kubernetes v1.37.1                                              |
+| Kernel             | `7.3.10-talos` (Q6A: `qcs6490-npu-dsp`; Orange Pi 5: custom `rockchip-rknpu`)   |
 | CNI                | Cilium 1.20.6, kube-proxy replacement, L2 announcements                         |
 | Ingress            | Envoy Gateway 1.10.1: `envoy-internal`, `envoy-external`, `envoy-towonel`       |
 | DNS                | Cloudflare (public, grey cloud) · AdGuard (LAN) · k8s-gateway                   |
@@ -341,12 +341,14 @@ already pulled is not downloaded again.
 - Peers find each other through the headless Service
   `spegel-bootstrap.kube-system.svc.cluster.local`; the first few bootstrap
   attempts log `failed to run bootstrap` until a peer appears, which is normal.
-- Spegel **rewrites containerd's registry drop-in**: it points
-  `/etc/cri/conf.d/hosts/_default/hosts.toml` at its own endpoint on that node
-  (`http://<node-ip>:30020`) and moves the previous contents to
-  `/etc/cri/conf.d/hosts/_backup/`. Anything configured there before (e.g. a
-  mirror for the local registry on `192.168.1.217:5005`) ends up in `_backup`
-  and is no longer active.
+- Talos owns containerd's registry drop-in (`/etc/cri/conf.d/hosts`):
+  `all/55-registry-mirror.yaml.tpl` configures the wildcard mirror to each
+  node's Spegel endpoint (`http://<node-ip>:30020`), and the Orange Pi node
+  patch adds the HTTP LAN registry `192.168.1.217:5005`. Spegel's own
+  configuration writer is disabled (`spegel.containerdMirrorAdd: false`);
+  with it enabled, Spegel moved anything it did not create into
+  `/etc/cri/conf.d/hosts/_backup/` on every pod start, which silently killed
+  the LAN mirror.
 - Check it is working:
 
     ```sh
@@ -442,38 +444,38 @@ Both `api` and `microservices` mount the same media volume; NFS serves both
 pods across nodes, which the RWO claim permits here because the client is the
 kernel NFS mount, not a block device.
 
-### Machine learning runs on the CPU, not the NPU
+### Machine learning and the NPU
 
-`orangepi-5` is an RK3588 with a 6 TOPS NPU, and Immich ships a
-`-rknn` image for it. It is **not** used, because the two do not meet on this
-node:
-
-- The Talos `rockchip-rknn` extension installs the **upstream `rocket`**
-  driver, which binds the three NPU cores and exposes them as
-  `/dev/accel/accel0` (Linux accel framework).
-- Immich's bundled `librknnrt.so` wants the **legacy vendor `rknpu`**
-  driver: `/dev/rknpu` or an rknpu node under `/dev/dri`.
-
-Verified on the node with the image's own runtime:
+`orangepi-5` is an RK3588 with a 6 TOPS NPU. It now boots the custom
+`orangepi-5-rknn-installer:v1.15.0` image (built by
+`/home/egor/src/talos-orangepi-5-rknn`): the 7.3.10 Talos kernel runs a DTB
+with the vendor `rockchip,rk3588-rknpu` node (three cores, four-bank IOMMU),
+and the `rockchip-rknpu` extension provides `rknpu.ko` 0.9.8 and
+`librknnrt.so` 2.3.2. Verified on the node:
 
 ```text
-E RKNN: failed to open rknpu module, need to insmod rknpu dirver!
-E RKNN: failed to open rknn device!
-rknn_init -> -1
+# talosctl get extensions
+panfrost        20261124-v1.15.0
+rockchip-rknpu  0.9.8-2.3.2
+# cat /proc/modules | grep rknpu
+rknpu 81920 0 - Live 0x0000000000000000 (OE)
+# ls -l /dev/rknpu
+crw-rw-rw- 1 root root ... /dev/rknpu
+# cat /sys/kernel/debug/rknpu/version
+RKNPU driver: v0.9.8
 ```
 
-The only DRM device is the Mali GPU (`panthor`), and
-`extensions.talos.dev/rockchip-rknn` being set does **not** mean the NPU is
-usable by this runtime. With the `-rknn` image ML would silently run on the
-CPU while looking NPU-configured, so the plain image is used instead, and the
-pod is not pinned to the Orange Pi.
+The kernel cmdline has no `module.sig_enforce=1` (the module is unsigned and
+the kernel taints on load). `rocket` is gone: the custom DTB no longer has
+`rockchip,rk3588-rknn-core` nodes, so the old `siderolabs/rockchip-rknn`
+extension is not used. `rknpu` auto-loads from the extension.
 
-To actually use the NPU, the node needs either the vendor `rknpu` kernel
-module (a kernel/extension change, not an app change) or a `librknnrt` build
-that speaks `rocket`. Also note `procMount: Unmasked` — which that image
-otherwise needs to read `/proc/device-tree/compatible` — cannot be combined
-with a `hostPath` on this kernel (`MOUNT_ATTR_IDMAP: invalid argument`), so a
-non-privileged NPU pod is not available either way.
+Immich's machine-learning deployment is still the plain CPU image
+(`immich-machine-learning:v3.4.2`). To switch to the `-rknn` image, the pod
+needs `/dev/rknpu` and `/dev/dma_heap/system` (the extension's udev rule sets
+both 0666) and readable `/proc/device-tree/compatible`; validate that before
+changing the HelmRelease. The previous `rocket`/`-rknn` incompatibility no
+longer applies.
 
 ### Secrets
 
@@ -773,15 +775,36 @@ mise run //talos:kubeconfig                 # regenerate admin kubeconfig
 
 ### Orange Pi 5
 
-Factory image, stock UKI, upgradeable normally. `talosctl get systemdisk` tells
-you which medium it boots from — it must say `nvme0n1`; if it says `mmcblk0`,
-follow the copy procedure in [bootstrap.md](bootstrap.md#orange-pi-5--factory-image).
+Boots the custom `192.168.1.217:5005/siderolabs/orangepi-5-rknn-installer:v1.15.0`
+image (Talos v1.15.0 / kernel 7.3.10, vendor `rknpu` DTB and extension; see
+`template/config/talos/node/orangepi-5/`). The image tag is the Talos version
+so `topf upgrade` recognises it. It is still a normal UKI boot and upgrades
+with `talosctl upgrade` / `topf upgrade`; only `dragon-q6a` is special.
+
+- `template/config/talos/node/orangepi-5/00-installer-image.yaml` — custom
+  installer image.
+- `template/config/talos/node/orangepi-5/10-lan-registry.yaml` — HTTP LAN
+  registry mirror used to pull the installer.
+- `kernel_modules = ["rknpu"]` in `cluster.toml` — loads the vendor NPU
+  driver; the extension is baked into the installer initramfs.
+- A failed upgrade before 2026-12-31 was caused by an x86_64 overlay installer
+  embedded in the installer image; build with an arm64 imager (the
+  `talos-orangepi-5-rknn` build now does).
+
+`talosctl get systemdisk` tells you which medium it boots from — it must say
+`nvme0n1`; if it says `mmcblk0`, follow the copy procedure in
+[bootstrap.md](bootstrap.md#orange-pi-5--factory-image).
+
+Do not apply the hoisted kubelet image bump ahead of the control plane: a
+`topf apply` with the repo's Kubernetes v1.38.0 setting would change the
+worker kubelet while the cluster still runs v1.37.1. Upgrade Kubernetes first
+(`mise run //talos:upgrade-k8s`) as usual.
 
 ## Adds and changes
 
 ### Add a node
 
-1. Flash/boot Talos v1.15.0-rc.0 in maintenance mode.
+1. Flash/boot Talos v1.15.0 in maintenance mode.
 2. Add `[[nodes]]` to `cluster.toml` (name, address, controller flag, disk,
    MAC, `schematic_id`).
 3. `mise run configure`, commit, push.

@@ -1,0 +1,9 @@
+# The custom installer and test images live in the host's HTTP registry.
+# Talos writes a per-registry hosts.toml for this name; Spegel rewrites only
+# the _default hosts file, so this entry survives.
+apiVersion: v1alpha1
+kind: RegistryMirrorConfig
+name: "192.168.1.217:5005"
+endpoints:
+  - url: http://192.168.1.217:5005
+skipFallback: true

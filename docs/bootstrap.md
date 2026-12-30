@@ -154,7 +154,7 @@ git add -A && git commit -m "…" && git push
 
 ## 6. Nodes
 
-Both boards must be **in maintenance mode** with Talos v1.15.0-rc.0 booted
+Both boards must be **in maintenance mode** with Talos v1.15.0 booted
 and reachable at their LAN address before any of this.
 
 ### Dragon Q6A — custom image, no installer
@@ -213,6 +213,11 @@ freshly verified image and the board would not boot. Check
    mode from the NVMe.
 
 ### Orange Pi 5 — factory image
+
+> The node runs the custom `orangepi-5-rknn-installer:v1.15.0` image from the
+> LAN registry (vendor `rknpu` DTB/extension + panfrost); see
+> `template/config/talos/node/orangepi-5/`. The factory-image procedure below
+> remains the recovery baseline.
 
 Boot the factory image, confirm `talosctl get systemdisk` reports the medium
 you want. If it reports the SD card (`mmcblk0`), copy the boot region to the

@@ -14,5 +14,9 @@ spec:
   values:
     spegel:
       containerdRegistryConfigPath: /etc/cri/conf.d/hosts
+      # Talos owns the containerd hosts config (all/55-registry-mirror.yaml.tpl
+      # plus per-node LAN registry mirrors). Spegel's configuration init moves
+      # existing mirror config into _backup on every pod start otherwise.
+      containerdMirrorAdd: false
     serviceMonitor:
       enabled: true

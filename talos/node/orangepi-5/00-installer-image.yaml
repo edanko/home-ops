@@ -1,0 +1,9 @@
+# Orange Pi 5 runs the custom image built by talos-orangepi-5-rknn:
+# official Talos kernel plus a DTB describing the vendor rknpu node, the
+# rockchip-rknpu extension (rknpu.ko + librknnrt) and panfrost. It is not a
+# factory schematic, so the installer image is overridden here. The tag must
+# be the Talos version for topf upgrade to recognise the image.
+apiVersion: v1alpha1
+kind: UnattendedInstallConfig
+installer:
+  image: 192.168.1.217:5005/siderolabs/orangepi-5-rknn-installer:v1.15.0
