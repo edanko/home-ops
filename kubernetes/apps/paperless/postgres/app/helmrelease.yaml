@@ -45,7 +45,7 @@ spec:
             image:
               repository: docker.io/library/postgres
               # renovate: datasource=docker depName=docker.io/library/postgres
-              tag: 18
+              tag: 19
             env:
               POSTGRES_INITDB_ARGS: "--data-checksums"
               POSTGRES_USER:
