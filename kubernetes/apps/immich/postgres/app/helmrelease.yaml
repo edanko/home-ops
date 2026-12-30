@@ -45,7 +45,7 @@ spec:
             image:
               repository: ghcr.io/immich-app/postgres
               # renovate: datasource=docker depName=ghcr.io/immich-app/postgres
-              tag: 19-vectorchord1.5.0-upgrade
+              tag: 19-vectorchord1.5.0
             env:
               POSTGRES_INITDB_ARGS: "--data-checksums"
               DB_STORAGE_TYPE: SSD
