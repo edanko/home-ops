@@ -10,11 +10,11 @@ Day-2 guide for this cluster. For how it was built, see
 | Nodes              | `dragon-q6a` `192.168.1.101` control-plane, `orangepi-5` `192.168.1.102` worker |
 | Talos / Kubernetes | v1.15.0-rc.0 / v1.37.1                                                          |
 | Kernel             | `7.3.8-talos` (Q6A: custom build with `qcs6490-npu-dsp`)                        |
-| CNI                | Cilium 1.20.5, kube-proxy replacement, L2 announcements                         |
-| Ingress            | Envoy Gateway 1.10.0: `envoy-internal`, `envoy-external`, `envoy-towonel`       |
+| CNI                | Cilium 1.20.6, kube-proxy replacement, L2 announcements                         |
+| Ingress            | Envoy Gateway 1.10.1: `envoy-internal`, `envoy-external`, `envoy-towonel`       |
 | DNS                | Cloudflare (public, grey cloud) · AdGuard (LAN) · k8s-gateway                   |
-| Secrets            | External Secrets Operator 0.20.4 + Bitwarden Secrets Manager                    |
-| GitOps             | Flux (flux-operator 0.64.0) from `github.com/edanko/home-ops`                   |
+| Secrets            | External Secrets Operator 3.0.0 + Bitwarden Secrets Manager                     |
+| GitOps             | Flux (flux-operator 0.66.0) from `github.com/edanko/home-ops`                   |
 | Git trigger        | GitHub push webhook → `flux-webhook.oort.eu.org` (no polling wait)              |
 | Public path        | Towonel tunnel via `edge-spb` (100 Mbps) and `edge-nl` (1 Gbps)                 |
 
@@ -395,10 +395,10 @@ namespace, each its own Flux Kustomization under
 
 | App                | Image                                               | Role                                                |
 | ------------------ | --------------------------------------------------- | --------------------------------------------------- |
-| `postgres`         | `ghcr.io/immich-app/postgres:14-vectorchord…`       | the database (asset index, users, CLIP vectors)     |
+| `postgres`         | `ghcr.io/immich-app/postgres:19-vectorchord…`       | the database (asset index, users, CLIP vectors)     |
 | `valkey`           | `docker.io/valkey/valkey:9`                         | job queue and cache; emptyDir, nothing to keep      |
-| `immich`           | `ghcr.io/immich-app/immich-server:v3.4.2`           | `api` (HTTP) and `microservices` (jobs) controllers |
-| `machine-learning` | `ghcr.io/immich-app/immich-machine-learning:v3.4.2` | faces, smart search, OCR — **CPU** (see below)      |
+| `immich`           | `ghcr.io/immich-app/immich-server:v4.0.1`           | `api` (HTTP) and `microservices` (jobs) controllers |
+| `machine-learning` | `ghcr.io/immich-app/immich-machine-learning:v4.0.1` | faces, smart search, OCR — **CPU** (see below)      |
 | `power-tools`      | `ghcr.io/immich-power-tools/immich-power-tools`     | bulk people/album tools; reads Postgres directly    |
 | `pet-tagger`       | `ghcr.io/tedornitier/immich-pet-tagger`             | tags pets as people; **UI has no login**            |
 
