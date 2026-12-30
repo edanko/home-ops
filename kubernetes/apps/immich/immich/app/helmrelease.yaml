@@ -34,7 +34,7 @@ spec:
             image: &img
               repository: ghcr.io/immich-app/immich-server
               # renovate: datasource=docker depName=ghcr.io/immich-app/immich-server
-              tag: v3.4.3
+              tag: v4.0.1
             env: &env
               TZ: Europe/Moscow
               IMMICH_ENV: production
@@ -202,3 +202,14 @@ spec:
           microservices:
             app:
               - path: /tmp
+      # Immich v4 introduces /cache for re-downloadable data; mount it so the
+      # read-only root filesystem allows writes there.
+      cache:
+        type: emptyDir
+        advancedMounts:
+          api:
+            app:
+              - path: /cache
+          microservices:
+            app:
+              - path: /cache
