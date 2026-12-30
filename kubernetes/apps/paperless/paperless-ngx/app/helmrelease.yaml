@@ -58,7 +58,7 @@ spec:
             image:
               repository: ghcr.io/paperless-ngx/paperless-ngx
               # renovate: datasource=docker depName=ghcr.io/paperless-ngx/paperless-ngx
-              tag: 3.6.0
+              tag: 3.6.3
             env:
               TZ: Europe/Moscow
               # The container starts as root and the s6 init renames the
