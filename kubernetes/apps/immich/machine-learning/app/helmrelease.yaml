@@ -1,15 +1,12 @@
 ---
-# Immich machine learning (face recognition, CLIP search, OCR), on CPU.
+# Immich machine learning (face recognition, CLIP search, OCR), accelerated by
+# the Orange Pi 5 RK3588 NPU through the `-rknn` image.
 #
-# NOT the `-rknn` build, although orangepi-5 is an RK3588: that image's
-# librknnrt.so needs the legacy vendor `rknpu` driver (/dev/rknpu), while this
-# node's Talos kernel exposes the NPU through the upstream `rocket` driver as
-# /dev/accel/accel0. Probed on the node with the image's own runtime:
-#   E RKNN: failed to open rknpu module, need to insmod rknpu dirver!
-#   rknn_init -> -1
-# so the -rknn image would silently fall back to the CPU while looking
-# NPU-configured. See docs/ops.md#immich. Revisit when the node's kernel
-# ships rknpu (or a librknnrt that speaks rocket).
+# Needs the host's vendor rknpu driver (/dev/rknpu, v0.9.8+), the system DMA
+# heap and /proc/device-tree/compatible. The pod is pinned to orangepi-5 and
+# runs privileged so its device cgroup allows the char device and it can read
+# the device tree (the hostPath mount at /sys/firmware/devicetree/base backs
+# the container's /proc/device-tree symlink). See docs/ops.md#immich.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -34,7 +31,7 @@ spec:
             image:
               repository: ghcr.io/immich-app/immich-machine-learning
               # renovate: datasource=docker depName=ghcr.io/immich-app/immich-machine-learning
-              tag: v4.0.1
+              tag: v4.0.1-rknn
             env:
               TZ: Europe/Moscow
               # Immich recommends keeping this short for Kubernetes (see
@@ -44,6 +41,10 @@ spec:
               # re-download ~1 GB per model.
               MPLCONFIGDIR: /cache/matplotlib
               TRANSFORMERS_CACHE: /cache
+              # Immich's -rknn image bundles librknnrt 2.3.0, which reads empty
+              # task descriptors against this driver. Use the 2.3.2 runtime
+              # shipped by the Talos extension instead.
+              LD_LIBRARY_PATH: /opt/rknn
             probes:
               liveness: &probes
                 enabled: true
@@ -65,11 +66,18 @@ spec:
               limits:
                 memory: 4Gi
             securityContext:
-              allowPrivilegeEscalation: false
+              privileged: true
+              # app-template defaults to allowPrivilegeEscalation=false and
+              # dropping ALL capabilities, which Kubernetes rejects together
+              # with privileged. Override both for the NPU device access.
+              allowPrivilegeEscalation: true
               readOnlyRootFilesystem: true
-              capabilities: { drop: ["ALL"] }
+              capabilities:
+                drop: []
     defaultPodOptions:
       enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/hostname: orangepi-5
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -100,3 +108,37 @@ spec:
           machine-learning:
             app:
               - path: /tmp
+      rknpu:
+        type: hostPath
+        hostPath: /dev/rknpu
+        hostPathType: CharDevice
+        advancedMounts:
+          machine-learning:
+            app:
+              - path: /dev/rknpu
+      dmaheap:
+        type: hostPath
+        hostPath: /dev/dma_heap
+        hostPathType: Directory
+        advancedMounts:
+          machine-learning:
+            app:
+              - path: /dev/dma_heap
+      devicetree:
+        type: hostPath
+        hostPath: /sys/firmware/devicetree/base
+        hostPathType: Directory
+        advancedMounts:
+          machine-learning:
+            app:
+              - path: /sys/firmware/devicetree/base
+                readOnly: true
+      rklibs:
+        type: hostPath
+        hostPath: /usr/local/lib
+        hostPathType: Directory
+        advancedMounts:
+          machine-learning:
+            app:
+              - path: /opt/rknn
+                readOnly: true

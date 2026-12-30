@@ -395,15 +395,15 @@ Photos and videos, at `photos.oort.eu.org`. Seven apps in the `immich`
 namespace, each its own Flux Kustomization under
 `template/config/kubernetes/apps/immich/`:
 
-| App                | Image                                               | Role                                                  |
-| ------------------ | --------------------------------------------------- | ----------------------------------------------------- |
-| `postgres`         | `ghcr.io/immich-app/postgres:19-vectorchord…`       | the database (asset index, users, CLIP vectors)       |
-| `valkey`           | `docker.io/valkey/valkey:9`                         | job queue and cache; emptyDir, nothing to keep        |
-| `immich`           | `ghcr.io/immich-app/immich-server:v4.0.1`           | `api` (HTTP) and `microservices` (jobs) controllers   |
-| `machine-learning` | `ghcr.io/immich-app/immich-machine-learning:v4.0.1` | faces, smart search, OCR — **CPU** (see below)        |
-| `power-tools`      | `ghcr.io/immich-power-tools/immich-power-tools`     | bulk people/album tools; reads Postgres directly      |
-| `pet-tagger`       | `ghcr.io/tedornitier/immich-pet-tagger`             | tags pets as people; **UI has no login**              |
-| `immich-exporter`  | `ghcr.io/moond4rk/immich-exporter:1.6.0`            | library metrics for Grafana; polls the API, read-only |
+| App                | Image                                                    | Role                                                                  |
+| ------------------ | -------------------------------------------------------- | --------------------------------------------------------------------- |
+| `postgres`         | `ghcr.io/immich-app/postgres:19-vectorchord…`            | the database (asset index, users, CLIP vectors)                       |
+| `valkey`           | `docker.io/valkey/valkey:9`                              | job queue and cache; emptyDir, nothing to keep                        |
+| `immich`           | `ghcr.io/immich-app/immich-server:v4.0.1`                | `api` (HTTP) and `microservices` (jobs) controllers                   |
+| `machine-learning` | `ghcr.io/immich-app/immich-machine-learning:v4.0.1-rknn` | faces, smart search, OCR — **RKNN on the orangepi-5 NPU** (see below) |
+| `power-tools`      | `ghcr.io/immich-power-tools/immich-power-tools`          | bulk people/album tools; reads Postgres directly                      |
+| `pet-tagger`       | `ghcr.io/tedornitier/immich-pet-tagger`                  | tags pets as people; **UI has no login**                              |
+| `immich-exporter`  | `ghcr.io/moond4rk/immich-exporter:1.6.0`                 | library metrics for Grafana; polls the API, read-only                 |
 
 ### Storage: where the data lives
 
@@ -470,12 +470,36 @@ the kernel taints on load). `rocket` is gone: the custom DTB no longer has
 `rockchip,rk3588-rknn-core` nodes, so the old `siderolabs/rockchip-rknn`
 extension is not used. `rknpu` auto-loads from the extension.
 
-Immich's machine-learning deployment is still the plain CPU image
-(`immich-machine-learning:v3.4.2`). To switch to the `-rknn` image, the pod
-needs `/dev/rknpu` and `/dev/dma_heap/system` (the extension's udev rule sets
-both 0666) and readable `/proc/device-tree/compatible`; validate that before
-changing the HelmRelease. The previous `rocket`/`-rknn` incompatibility no
-longer applies.
+Immich's machine-learning deployment uses the RKNN image,
+`ghcr.io/immich-app/immich-machine-learning:v4.0.1-rknn`, pinned to
+`orangepi-5`. The pod is running as UID 1000 (the udev rules make
+`/dev/rknpu` and `/dev/dma_heap/*` 0666), is privileged (the device cgroup
+otherwise denies `/dev/rknpu`, and it needs readable
+`/proc/device-tree/compatible`), and mounts:
+
+- `/dev/rknpu` (hostPath CharDevice) — the rknpu misc device
+- `/dev/dma_heap` (hostPath Directory) — supplies `/dev/dma_heap/system` for
+  librknnrt's dma-buf allocations
+- `/sys/firmware/devicetree/base` (readOnly) — backs `/proc/device-tree`
+- `/usr/local/lib` at `/opt/rknn` (readOnly) — the extension's
+  `librknnrt.so` 2.3.2
+
+The `-rknn` image bundles librknnrt 2.3.0, which reads empty task descriptors
+against this driver; the pod sets `LD_LIBRARY_PATH=/opt/rknn` to load the
+2.3.2 runtime from the extension instead. A single-file hostPath for
+`/usr/local/lib/librknnrt.so` was not visible to kubelet on Talos, so the
+directory is mounted. The app-template chart defaults to
+`allowPrivilegeEscalation: false` and `capabilities.drop: [ALL]`, which
+Kubernetes rejects together with `privileged: true`; the HelmRelease overrides
+both (`allowPrivilegeEscalation: true`, `drop: []`). The previous
+`rocket`/`-rknn` incompatibility no longer applies.
+
+The custom `rknpu.ko` pins the NPU to a valid OPP (800 MHz @ 900 mV) at probe;
+the firmware default (750 MHz @ 800 mV) is not in the NPU OPP table and the
+NPU rejects jobs. This is the `initial OPP` patch in
+`scripts/20-build-rknpu.sh` in the build repo. Validation: a CLIP embedding
+request through the ML service returns HTTP 200 and `dmesg` shows
+`rknpu_job: core=0 ...` lines with task counters advancing.
 
 ### Secrets
 
