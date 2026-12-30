@@ -44,7 +44,7 @@ spec:
         # to the right owner before the server starts.
         initContainers:
           - name: fix-data-permissions
-            image: docker.io/busybox:1.37.0
+            image: docker.io/busybox:1.38.0
             command: ["chown", "-R", "1000:2000", "/prometheus"]
             securityContext:
               runAsNonRoot: false
