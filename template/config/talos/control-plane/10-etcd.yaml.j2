@@ -1,0 +1,8 @@
+---
+# Talos 1.15 rejects cluster.etcd; the same settings live in this document.
+apiVersion: v1alpha1
+kind: EtcdMemberConfig
+advertisedSubnets:
+  - #{ network.node_cidr }#
+extraArgs:
+  listen-metrics-urls: http://0.0.0.0:2381

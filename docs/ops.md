@@ -933,9 +933,10 @@ It is recoverable from Git history, but only by restoring `template/` and
 mise run //talos:reset-node orangepi-5      # graceful: cordon, drain, leave etcd
 ```
 
-`topf reset --full=false` wipes **STATE and EPHEMERAL** from the install disk
-and reboots into maintenance mode; the image, kernel and `/var/mnt/data` (user
-volumes) survive. Then re-apply the node's config:
+`topf reset --system-labels-to-wipe STATE,EPHEMERAL --reboot=true` wipes
+**STATE and EPHEMERAL** from the install disk and reboots into maintenance
+mode; the image, kernel and `/var/mnt/data` (user volumes) survive. Then
+re-apply the node's config:
 
 ```sh
 talosctl apply-config --insecure --nodes 192.168.1.102 --file talos/rendered/orangepi-5.yaml
