@@ -142,3 +142,9 @@ spec:
         type: emptyDir
         globalMounts:
           - path: /run/postgresql
+      # The PostgreSQL images run the major-upgrade wrapper through /tmp;
+      # the root filesystem is read-only, so it needs a writable mount.
+      tmp:
+        type: emptyDir
+        globalMounts:
+          - path: /tmp
