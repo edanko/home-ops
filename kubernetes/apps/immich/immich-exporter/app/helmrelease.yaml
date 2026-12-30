@@ -1,0 +1,95 @@
+---
+# immich-exporter: a small Go exporter that polls the Immich API and exposes
+# library statistics (assets, storage, people, cameras, jobs, backups) for the
+# Immich Library Grafana dashboard. Read-only; it never writes to Immich. The
+# /metrics output names users, people and places, so the Service stays
+# cluster-internal with no HTTPRoute.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: immich-exporter
+spec:
+  chart:
+    kind: OCIRepository
+    spec:
+      url: oci://ghcr.io/bjw-s-labs/helm/app-template
+      ref:
+        tag: 5.5.2
+  interval: 1h
+  values:
+    controllers:
+      immich-exporter:
+        # One poller is enough; a second replica would double API traffic and
+        # duplicate every metric series.
+        replicas: 1
+        annotations:
+          reloader.stakater.com/auto: "true"
+        containers:
+          app:
+            image:
+              repository: ghcr.io/moond4rk/immich-exporter
+              # renovate: datasource=docker depName=ghcr.io/moond4rk/immich-exporter
+              tag: 1.6.0
+            env:
+              TZ: Europe/Moscow
+              IMMICH_BASE_URL: http://immich:2283/api
+              IMMICH_API_TOKEN:
+                valueFrom:
+                  secretKeyRef:
+                    name: immich-exporter-secret
+                    key: IMMICH_API_TOKEN
+              SCRAPE_INTERVAL: 2m
+              BREAKDOWN_INTERVAL: 15m
+            ports:
+              - name: metrics
+                containerPort: &metrics 8000
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /healthz
+                    port: *metrics
+                  initialDelaySeconds: 0
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /healthz
+                    port: *metrics
+                  initialDelaySeconds: 0
+                  periodSeconds: 15
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+            resources:
+              requests:
+                cpu: 10m
+                memory: 32Mi
+              limits:
+                memory: 128Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
+    defaultPodOptions:
+      # A Service named `immich` exists in this namespace; service links would
+      # inject IMMICH_PORT=tcp://... into the exporter, whose config reads that
+      # variable as a port number.
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+    service:
+      app:
+        controller: immich-exporter
+        ports:
+          metrics:
+            port: *metrics

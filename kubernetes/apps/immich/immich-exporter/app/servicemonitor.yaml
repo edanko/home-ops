@@ -1,0 +1,17 @@
+---
+# Scrape the exporter through its ClusterIP Service. The endpoint is
+# unauthenticated HTTP carrying library contents, so it stays cluster-internal.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: immich-exporter
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: immich-exporter
+      app.kubernetes.io/instance: immich-exporter
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 60s
+      scrapeTimeout: 30s

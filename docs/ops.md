@@ -368,7 +368,7 @@ already pulled is not downloaded again.
   (`kubernetes/apps/external-secrets/bitwarden-store/app/access-token.sops.yaml`).
 - Bitwarden key names are project-wide unique. Current keys:
   `CLOUDFLARE_API_TOKEN`, `TOWONEL_INVITE_TOKEN`, the two `RUSTDESK_SERVER_*`
-  keys listed under [RustDesk](#rustdesk), the six `IMMICH_*` keys listed under
+  keys listed under [RustDesk](#rustdesk), the seven `IMMICH_*` keys listed under
   [Immich](#immich), the four `OMNIROUTE_*` keys, the two `GRAFANA_*` keys, and
   the ten `PAPERLESS_*` keys listed under [Paperless](#paperless).
 - Self-hosting Bitwarden later only changes `api_url`, `identity_url` and the
@@ -389,18 +389,19 @@ kubectl -n <ns> annotate externalsecret <name> force-sync=$(date +%s) --overwrit
 
 ## Immich
 
-Photos and videos, at `photos.oort.eu.org`. Six apps in the `immich`
+Photos and videos, at `photos.oort.eu.org`. Seven apps in the `immich`
 namespace, each its own Flux Kustomization under
 `template/config/kubernetes/apps/immich/`:
 
-| App                | Image                                               | Role                                                |
-| ------------------ | --------------------------------------------------- | --------------------------------------------------- |
-| `postgres`         | `ghcr.io/immich-app/postgres:19-vectorchord…`       | the database (asset index, users, CLIP vectors)     |
-| `valkey`           | `docker.io/valkey/valkey:9`                         | job queue and cache; emptyDir, nothing to keep      |
-| `immich`           | `ghcr.io/immich-app/immich-server:v4.0.1`           | `api` (HTTP) and `microservices` (jobs) controllers |
-| `machine-learning` | `ghcr.io/immich-app/immich-machine-learning:v4.0.1` | faces, smart search, OCR — **CPU** (see below)      |
-| `power-tools`      | `ghcr.io/immich-power-tools/immich-power-tools`     | bulk people/album tools; reads Postgres directly    |
-| `pet-tagger`       | `ghcr.io/tedornitier/immich-pet-tagger`             | tags pets as people; **UI has no login**            |
+| App                | Image                                               | Role                                                  |
+| ------------------ | --------------------------------------------------- | ----------------------------------------------------- |
+| `postgres`         | `ghcr.io/immich-app/postgres:19-vectorchord…`       | the database (asset index, users, CLIP vectors)       |
+| `valkey`           | `docker.io/valkey/valkey:9`                         | job queue and cache; emptyDir, nothing to keep        |
+| `immich`           | `ghcr.io/immich-app/immich-server:v4.0.1`           | `api` (HTTP) and `microservices` (jobs) controllers   |
+| `machine-learning` | `ghcr.io/immich-app/immich-machine-learning:v4.0.1` | faces, smart search, OCR — **CPU** (see below)        |
+| `power-tools`      | `ghcr.io/immich-power-tools/immich-power-tools`     | bulk people/album tools; reads Postgres directly      |
+| `pet-tagger`       | `ghcr.io/tedornitier/immich-pet-tagger`             | tags pets as people; **UI has no login**              |
+| `immich-exporter`  | `ghcr.io/moond4rk/immich-exporter:1.6.0`            | library metrics for Grafana; polls the API, read-only |
 
 ### Storage: where the data lives
 
@@ -476,13 +477,24 @@ non-privileged NPU pod is not available either way.
 
 ### Secrets
 
-Six Bitwarden keys: `IMMICH_DB_PASSWORD`, `IMMICH_DB_USERNAME`,
+Seven Bitwarden keys: `IMMICH_DB_PASSWORD`, `IMMICH_DB_USERNAME`,
 `IMMICH_DB_DATABASE_NAME`, `IMMICH_REDIS_PASSWORD`,
-`IMMICH_POWER_TOOLS_API_KEY`, `IMMICH_PET_TAGGER_API_KEY`. The two API keys
-are created **in Immich** (Account Settings → API Keys) after the first login,
-so the stack comes up in two steps: deploy, log in, create the keys in
-Bitwarden, and the `power-tools` and `pet-tagger` pods pick them up on the
-next sync (or `force-sync`).
+`IMMICH_POWER_TOOLS_API_KEY`, `IMMICH_PET_TAGGER_API_KEY`,
+`IMMICH_EXPORTER_API_KEY`. The three API keys are created **in Immich**
+(Account Settings → API Keys) after the first login, so the stack comes up in
+two steps: deploy, log in, create the keys in Bitwarden, and the
+`power-tools`, `pet-tagger` and `immich-exporter` pods pick them up on the
+next sync (or `force-sync`). The exporter key needs an admin account's `all`
+permission; the exporter is read-only and never touches the database.
+
+### Monitoring
+
+`immich-exporter` polls the Immich API and exposes library statistics on port
+8000 (ClusterIP Service, no HTTPRoute: `/metrics` contains user, people and
+album names). Prometheus scrapes it through `ServiceMonitor/immich-exporter`,
+and the `Immich Library` Grafana dashboard (id 26030) is provisioned from
+`ConfigMap/immich-library-dashboard` in the `immich` namespace, labelled
+`grafana_dashboard=1` like the other provisioned dashboards.
 
 ### Exposing it to the internet
 
