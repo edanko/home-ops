@@ -17,6 +17,12 @@ spec:
     replicaCount: 2
     dns01RecursiveNameservers: https://1.1.1.1:443/dns-query,https://1.0.0.1:443/dns-query
     dns01RecursiveNameserversOnly: true
+    # Direct egress is throttled hard enough that Cloudflare API calls time out
+    # and DNS-01 renewals stall, letting the 160h wildcard expire. Route the
+    # controller through the LAN HTTP proxy; in-cluster traffic stays direct.
+    http_proxy: http://192.168.1.234:7897
+    https_proxy: http://192.168.1.234:7897
+    no_proxy: localhost,127.0.0.1,10.42.0.0/16,10.43.0.0/16,.svc,.cluster.local
     prometheus:
       servicemonitor:
         enabled: true

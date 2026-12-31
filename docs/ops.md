@@ -1084,9 +1084,29 @@ would let a reader authenticate.
 | `404` through the tunnel but `200` on LAN                                 | route missing on `envoy-towonel`                                                     | add the parentRef                                                                                                                  |
 | Agent can't bootstrap (`dns error`)                                       | node resolver is AdGuard                                                             | node DNS must be public resolvers                                                                                                  |
 | `https://tunnel.…` NXDOMAIN on LAN                                        | rewrite missing in AdGuard                                                           | add rewrite to the VPS IP                                                                                                          |
-| Cert not issuing                                                          | Cloudflare token scope / DNS-01                                                      | `kubectl -n network describe certificate oort-eu.org-production`                                                                   |
+| Cert not issuing                                                          | Cloudflare token scope / DNS-01, or throttled egress (see below)                     | `kubectl -n network describe certificate oort-eu.org-production`                                                                   |
 | `u-data` not provisioned                                                  | EPHEMERAL took the disk                                                              | `74-ephemeral-volume.yaml.j2` cap; wipe STATE/EPHEMERAL and re-apply                                                               |
 | Flux: `kustomizations … not found`                                        | cross-namespace `dependsOn`                                                          | add `namespace:`                                                                                                                   |
+
+### Throttled uplink and the LAN proxy
+
+Direct internet egress from this network is throttled to a few hundred B/s.
+Cloudflare API reads then stall: cert-manager's DNS-01 renewal timed out for
+days until the 160h wildcard (`oort-eu.org-production`) expired on 2026-12-31
+(taking `photos.oort.eu.org` down), and `external-dns` crash-looped on the same
+read timeout. Both HelmReleases therefore route outbound HTTPS through
+`http://192.168.1.234:7897` (cert-manager `https_proxy`/`http_proxy`, external-dns
+`HTTPS_PROXY`), with `NO_PROXY` keeping `10.42.0.0/16`, `10.43.0.0/16`, `.svc`
+and `.cluster.local` direct. If their Cloudflare calls time out again, first
+check the pod's proxy env and whether the proxy itself is up.
+
+A failed issuance backs off for an hour. To force a fresh order after fixing
+egress, delete the Certificate and reconcile the kustomization:
+
+```sh
+kubectl -n network delete certificate oort-eu.org-production
+flux reconcile kustomization envoy-gateway -n network
+```
 
 Useful one-liners:
 
