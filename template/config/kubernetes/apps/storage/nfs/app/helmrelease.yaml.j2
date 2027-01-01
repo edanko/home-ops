@@ -1,6 +1,8 @@
 ---
 # Shared storage from the Unraid NAS. A PVC becomes a directory under
-# /mnt/user/k8s/pvc-<uid>, reachable from either node.
+# /mnt/disk1/k8s/<namespace>-<pvc>-<pv>, reachable from either node.
+# The real disk path is exported directly: /mnt/user is shfs (FUSE), whose
+# file handles go stale over NFS after disk spin-down or an export change.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -17,7 +19,7 @@ spec:
   values:
     nfs:
       server: 192.168.1.170
-      path: /mnt/user/k8s
+      path: /mnt/disk1/k8s
       mountOptions:
         - nfsvers=4.1
         - hard

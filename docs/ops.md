@@ -66,8 +66,8 @@ Three, from the `storage` namespace (`template/config/kubernetes/apps/storage/`)
 | Class                      | Backend                                                                    | Mode                          | Reclaim  | Use                                       |
 | -------------------------- | -------------------------------------------------------------------------- | ----------------------------- | -------- | ----------------------------------------- |
 | `local-path` **(default)** | `/var/mnt/data/local-path` on the NVMe of whichever node schedules the pod | `WaitForFirstConsumer`, `RWO` | `Delete` | fastest; node-local app data              |
-| `nfs-fast`                 | Unraid SSD pool: `192.168.1.170:/mnt/user/fast-share`                      | `Immediate`, `RWO`            | `Retain` | shared data where latency matters         |
-| `nfs`                      | Unraid array: `192.168.1.170:/mnt/user/k8s`                                | `Immediate`, `RWO`            | `Retain` | capacity, data that should survive a node |
+| `nfs-fast`                 | Unraid SSD pool: `192.168.1.170:/mnt/fast/fast-share`                      | `Immediate`, `RWO`            | `Retain` | shared data where latency matters         |
+| `nfs`                      | Unraid array: `192.168.1.170:/mnt/disk1/k8s`                               | `Immediate`, `RWO`            | `Retain` | capacity, data that should survive a node |
 
 `local-path` uses a **per-node path map**: `dragon-q6a` serves volumes from
 `/var/mnt/data/local-path` (NVMe), every other node falls back to
@@ -83,8 +83,17 @@ written there is lost on reboot. It uses the NVMe data volume instead.
 
 `nfs` reuses the tower's existing `k8s` share (exported with
 `all_squash,anonuid=99,anongid=100`); a PVC becomes
-`/mnt/user/k8s/<namespace>-<pvc>-<pv>` on the NAS. `Retain` is intentional —
+`/mnt/disk1/k8s/<namespace>-<pvc>-<pv>` on the NAS. `Retain` is intentional —
 the NAS copy is the only one and nothing backs it up.
+
+Both classes export the **real filesystem path** (`/mnt/disk1` and `/mnt/fast`),
+not the Unraid user share (`/mnt/user/...`). `/mnt/user` is shfs (FUSE); its
+file handles go stale over NFS when array disks spin down or the export is
+changed, and the client then sees `Stale file handle` until it remounts.
+`k8s` is pinned to `disk1` (`shareInclude="disk1"` in
+`/boot/config/shares/k8s.cfg`) because the disk export is a single path.
+`fast-share` is cache-only on pool `fast`, so `/mnt/fast/fast-share` holds all
+of it.
 
 Provisioners:
 
@@ -96,22 +105,28 @@ Provisioners:
 
 ### Adding another Unraid share as a class
 
-A PVC becomes `/mnt/user/<share>/<namespace>-<pvc>-<pv>` on the NAS. To expose a
-share the cluster does not have yet:
+A PVC becomes `<real-path>/<share>/<namespace>-<pvc>-<pv>` on the NAS. To expose
+a share the cluster does not have yet, export the **real filesystem path**, not
+`/mnt/user/<share>` (see the shfs note above):
 
-1. On the tower, enable NFS in the share's config
-   (`/boot/config/shares/<share>.cfg`): `shareExportNFS="e"` and a **unique**
-   `shareExportNFSFsid` (in use: 100, 101, 104, 105, 106, 107).
+1. On the tower, enable NFS on the disk (`/boot/config/disk.cfg`:
+   `diskExportNFS.<n>="e"` + **unique** `diskExportNFSFsid.<n>`) or pool
+   (`/boot/config/pools/<pool>.cfg`: `diskExportNFS="e"` +
+   `diskExportNFSFsid`). Fsids in use: 100, 101, 104, 105, 106, 107, 108
+   (`/mnt/fast`), 109 (`/mnt/disk1`).
 2. Unraid rebuilds `/etc/exports` at array start, **not** on
-   `/etc/rc.d/rc.nfsd restart`. For an immediate export, append the line the
-   other shares use and run `exportfs -ra`:
+   `/etc/rc.d/rc.nfsd restart`. For an immediate export, append the line and
+   run `exportfs -ra`:
 
     ```
-    "/mnt/user/<share>" -fsid=<id>,async,no_subtree_check *(rw,sec=sys,insecure,anongid=100,anonuid=99,all_squash)
+    "/mnt/<disk-or-pool>" -fsid=<id>,async,no_subtree_check *(rw,sec=sys,insecure,anongid=100,anonuid=99,all_squash)
     ```
 
-3. Copy `template/config/kubernetes/apps/storage/nfs-fast/`, point `nfs.path`
-   and `storageClass.name` at the new share.
+3. Pin a share that must live on one disk (`shareInclude="disk1"` in
+   `/boot/config/shares/<share>.cfg`) so the single direct path cannot miss
+   files later allocated to another disk.
+4. Copy `template/config/kubernetes/apps/storage/nfs-fast/`, point `nfs.path`
+   and `storageClass.name` at the new share's real path.
 
 The shares are exported `all_squash` to `nobody:users` and the directories are
 `0777`; the provisioner needs no UID mapping.
@@ -123,7 +138,7 @@ kubectl get sc
 kubectl get pods -n storage
 # a PVC on either class, then read the file back from the backend:
 #   local-path: on the node under /var/mnt/data/local-path/
-#   nfs:   on the NAS under /mnt/user/k8s/
+#   nfs:   on the NAS under /mnt/disk1/k8s/
 ```
 
 A `local-path` PVC only provisions on a node that has the data volume mounted.
@@ -1074,20 +1089,20 @@ would let a reader authenticate.
 
 ## Troubleshooting
 
-| Symptom                                                                         | Likely cause                                                                                                       | Check / fix                                                                                                                        |
-| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Pods stuck `ContainerCreating`, node Ready-less                                 | Cilium datapath not loaded                                                                                         | `kubectl -n kube-system logs ds/cilium --tail=200 \| grep -i btf`; check `/sys/kernel/btf` for module entries (Q6A: `efi_pstore`)  |
-| Node `NotReady` after boot, no network                                          | bonding missing from kernel                                                                                        | `talosctl get links`; kernel must have `CONFIG_BONDING=y`                                                                          |
-| After changing `kubernetes.api.addr`: every controller `401 Unauthorized`       | the API VIP is the service-account issuer, so all projected SA tokens became invalid                               | restart kubelet on each node (`talosctl service kubelet restart`), which re-requests tokens; Cilium's stale routing clears with it |
-| `ExternalSecret` not synced                                                     | store/token/key name wrong                                                                                         | `kubectl get clustersecretstore bitwarden -o yaml`; `kubectl describe externalsecret <n>`                                          |
-| TLS error through the tunnel                                                    | edge/route/policy problem                                                                                          | `curl` the VPS IP with `--resolve`; check agent log for `hostname_not_owned`; `ClientTrafficPolicy` must be attached               |
-| `404` through the tunnel but `200` on LAN                                       | route missing on `envoy-towonel`                                                                                   | add the parentRef                                                                                                                  |
-| Agent can't bootstrap (`dns error`)                                             | node resolver is AdGuard                                                                                           | node DNS must be public resolvers                                                                                                  |
-| `https://tunnel.…` NXDOMAIN on LAN                                              | rewrite missing in AdGuard                                                                                         | add rewrite to the VPS IP                                                                                                          |
-| Cert not issuing                                                                | Cloudflare token scope / DNS-01, or throttled egress (see below)                                                   | `kubectl -n network describe certificate oort-eu.org-production`                                                                   |
-| `u-data` not provisioned                                                        | EPHEMERAL took the disk                                                                                            | `74-ephemeral-volume.yaml.j2` cap; wipe STATE/EPHEMERAL and re-apply                                                               |
-| Flux: `kustomizations … not found`                                              | cross-namespace `dependsOn`                                                                                        | add `namespace:`                                                                                                                   |
-| Pod errors with `Stale file handle` on an NFS PVC (e.g. ML `/cache` model load) | the node's NFS client mount went stale (NAS restart/export change); a pod restart reuses the same stale superblock | reboot that node, then confirm `ls /cache` in the pod; the PVC and NAS share are fine if other nodes can read them                 |
+| Symptom                                                                         | Likely cause                                                                                                                   | Check / fix                                                                                                                                                               |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pods stuck `ContainerCreating`, node Ready-less                                 | Cilium datapath not loaded                                                                                                     | `kubectl -n kube-system logs ds/cilium --tail=200 \| grep -i btf`; check `/sys/kernel/btf` for module entries (Q6A: `efi_pstore`)                                         |
+| Node `NotReady` after boot, no network                                          | bonding missing from kernel                                                                                                    | `talosctl get links`; kernel must have `CONFIG_BONDING=y`                                                                                                                 |
+| After changing `kubernetes.api.addr`: every controller `401 Unauthorized`       | the API VIP is the service-account issuer, so all projected SA tokens became invalid                                           | restart kubelet on each node (`talosctl service kubelet restart`), which re-requests tokens; Cilium's stale routing clears with it                                        |
+| `ExternalSecret` not synced                                                     | store/token/key name wrong                                                                                                     | `kubectl get clustersecretstore bitwarden -o yaml`; `kubectl describe externalsecret <n>`                                                                                 |
+| TLS error through the tunnel                                                    | edge/route/policy problem                                                                                                      | `curl` the VPS IP with `--resolve`; check agent log for `hostname_not_owned`; `ClientTrafficPolicy` must be attached                                                      |
+| `404` through the tunnel but `200` on LAN                                       | route missing on `envoy-towonel`                                                                                               | add the parentRef                                                                                                                                                         |
+| Agent can't bootstrap (`dns error`)                                             | node resolver is AdGuard                                                                                                       | node DNS must be public resolvers                                                                                                                                         |
+| `https://tunnel.…` NXDOMAIN on LAN                                              | rewrite missing in AdGuard                                                                                                     | add rewrite to the VPS IP                                                                                                                                                 |
+| Cert not issuing                                                                | Cloudflare token scope / DNS-01, or throttled egress (see below)                                                               | `kubectl -n network describe certificate oort-eu.org-production`                                                                                                          |
+| `u-data` not provisioned                                                        | EPHEMERAL took the disk                                                                                                        | `74-ephemeral-volume.yaml.j2` cap; wipe STATE/EPHEMERAL and re-apply                                                                                                      |
+| Flux: `kustomizations … not found`                                              | cross-namespace `dependsOn`                                                                                                    | add `namespace:`                                                                                                                                                          |
+| Pod errors with `Stale file handle` on an NFS PVC (e.g. ML `/cache` model load) | the node's NFS mount went stale. Exports now use real paths, not shfs; the trigger was disk spin-down / NFS restart on the NAS | delete the pod (a container restart keeps the stale mount; a recreated pod gets a fresh one); reboot the node only if that fails. Disable array disk spin-down on the NAS |
 
 ### Throttled uplink and the LAN proxy
 
